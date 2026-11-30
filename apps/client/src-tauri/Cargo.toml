@@ -27,13 +27,13 @@ tauri-build = { version = "2", features = [] }
 # production APK/AAB, and `tray-icon` is compiled on mobile where there
 # is no system tray.
 #
-# Bumped Tauri 2 → 2.11 to pull in the fix for the Android JNI panic
-# (tao 0.35.2 ndk_glue NullPtr on Rust_onActivityCreate) that crashed
-# the activity when the OAuth callback deep link was delivered.
-# Verified fix exists in tao >= 0.36 (pulled by tauri 2.11+).
-# Plugins are kept on the 2.x stable line — `tauri-plugin-deep-link`
-# has no 2.11 release (latest is 2.4.9) but the bug is in `tao` core,
-# not the plugin, so the plugin version doesn't matter for the fix.
+# Pinned to Tauri >= 2.11 to track current releases. Note: tauri 2.11.x
+# still resolves `tao` 0.35.x (see Cargo.lock), so this bump does NOT by
+# itself fix the Android JNI panic on Rust_onActivityCreate when the
+# OAuth deep link arrives. The mitigation for that crash is
+# `android:launchMode="singleTop"` in AndroidManifest.xml, which delivers
+# the deep link to the running activity via onNewIntent instead of
+# recreating it.
 tauri = { version = "2.11", features = ["tray-icon"] }
 tauri-plugin-stronghold = "2"
 tauri-plugin-opener = "2"
