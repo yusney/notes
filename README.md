@@ -177,7 +177,8 @@ GitHub Actions runs on every push/PR to `main`:
 
 | Workflow | Trigger | What it does |
 |----------|--------|-------------|
-| `.github/workflows/ci.yml` | push / PR to `main` | Backend test + frontend type-check/unit + Docker build validation + tauri Linux AppImage/.deb artifacts |
+| `.github/workflows/ci.yml` | push / PR to `main` | Backend test + frontend type-check/unit + web build + Docker build validation |
+| `.github/workflows/build.yml` | push / PR to `main` or manual dispatch | Desktop installers (Linux .deb/.rpm/AppImage, Windows .msi/.exe, macOS universal .dmg) + Android debug APK, uploaded as workflow artifacts (30 days). Not signed for distribution. |
 | `.github/workflows/release.yml` | push tag `v*` | Desktop installers for Linux / Windows / macOS + signed Android release AAB. Attaches all artifacts to a draft GitHub Release. See [RELEASING.md](./RELEASING.md) for the full pipeline, including first-upload to Google Play. |
 | `.github/workflows/tauri-android.yml` | push tag `v*.*.*` or manual dispatch | Debug Android APK (not signed, not for distribution) |
 

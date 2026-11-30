@@ -137,7 +137,7 @@ jobs:
         with: { distribution: "temurin", java-version: "17" }
 
       - name: Install Android NDK
-        # Same approach as android-debug-build.yml: reuse the runner's
+        # Same approach as build.yml (android job): reuse the runner's
         # preinstalled SDK, pin the NDK and export NDK_HOME for later steps.
         # `android-actions/setup-android@v3` is avoided because it parses a
         # multiline `packages:` input as one invalid package id.

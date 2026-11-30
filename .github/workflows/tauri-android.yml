@@ -50,7 +50,7 @@ jobs:
           java-version: "17"
 
       - name: Install Android NDK
-        # Same approach as android-debug-build.yml: reuse the runner's
+        # Same approach as build.yml (android job): reuse the runner's
         # preinstalled SDK, pin the NDK and export NDK_HOME for later steps.
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
