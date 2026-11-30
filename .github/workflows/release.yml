@@ -136,14 +136,16 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: "temurin", java-version: "17" }
 
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platforms;android-34
-            build-tools;34.0.0
-            platform-tools
-            ndk;26.1.10909125
-          cmdline-tools: latest
+      - name: Install Android NDK
+        # Same approach as android-debug-build.yml: reuse the runner's
+        # preinstalled SDK, pin the NDK and export NDK_HOME for later steps.
+        # `android-actions/setup-android@v3` is avoided because it parses a
+        # multiline `packages:` input as one invalid package id.
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes 2>/dev/null | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" "ndk;26.1.10909125"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -186,14 +188,6 @@ jobs:
           echo "password=${{ secrets.ANDROID_KEY_PASSWORD }}" >> keystore.properties
           base64 -d <<< "${{ secrets.ANDROID_KEY_BASE64 }}" > $RUNNER_TEMP/keystore.jks
           echo "storeFile=$RUNNER_TEMP/keystore.jks" >> keystore.properties
-
-      - name: Patch OAuth callback deep-link intent-filter
-        working-directory: apps/client
-        # Same workaround as android-debug-build.yml — tauri-plugin-deep-link
-        # v2.6.1 doesn't emit the `notes://` scheme on its own. The Notes API
-        # redirects to `notes://auth.callback?code=...`, so the patch is
-        # required for both debug APKs and signed release AABs.
-        run: python3 ../../scripts/patch-android-deep-link.py
 
       - name: Build release AAB
         working-directory: apps/client
