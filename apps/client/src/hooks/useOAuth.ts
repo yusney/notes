@@ -14,6 +14,24 @@ import { getApiBaseUrl } from "../api/client";
  *   4. Tauri deep-link plugin delivers the URL to this hook
  *   5. This hook exchanges the one-time code over HTTPS and calls loginWithOAuth()
  */
+
+/**
+ * Callback codes already handed to the exchange endpoint during this app
+ * session. Codes are single-use, and the same callback URL can reach the
+ * hook more than once: `getCurrent()` keeps returning the last deep link for
+ * the app's lifetime (so every remount of the login page sees it again), and
+ * on launch both `getCurrent()` and the open-url event may carry it.
+ * Module-level so it survives remounts.
+ */
+const handledCallbackCodes = new Set<string>();
+
+/**
+ * Must match the API redirect (`AuthController.BuildOAuthRedirectUrl`) and the
+ * Android/iOS registration in `tauri.conf.json` (`plugins.deep-link.mobile`).
+ * Pinned by `oauthCallbackContract.test.ts`.
+ */
+export const OAUTH_CALLBACK_URL_PREFIX = "notes://auth/callback";
+
 export function useOAuthLogin() {
   const { loginWithOAuth } = useAuthStore();
   const [isLoading, setIsLoading] = useState(false);
@@ -25,12 +43,19 @@ export function useOAuthLogin() {
       if (!urls) return;
 
       try {
-        const callbackUrl = urls.find((url) => url.startsWith("notes://auth/callback"));
+        const callbackUrl = urls.find((url) => url.startsWith(OAUTH_CALLBACK_URL_PREFIX));
         if (!callbackUrl) return;
 
         const url = new URL(callbackUrl);
         const oauthError = url.searchParams.get("error");
         const code = url.searchParams.get("code");
+
+        if (code) {
+          // Claim the code synchronously, before any await, so concurrent
+          // deliveries of the same URL cannot both reach the exchange.
+          if (handledCallbackCodes.has(code)) return;
+          handledCallbackCodes.add(code);
+        }
 
         if (oauthError) {
           throw new Error(decodeURIComponent(oauthError));

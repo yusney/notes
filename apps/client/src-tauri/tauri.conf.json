@@ -53,7 +53,14 @@
     "deep-link": {
       "desktop": {
         "schemes": ["notes"]
-      }
+      },
+      "mobile": [
+        {
+          "scheme": ["notes"],
+          "host": "auth",
+          "pathPrefix": ["/callback"]
+        }
+      ]
     }
   }
 }

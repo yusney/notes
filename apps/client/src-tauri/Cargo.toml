@@ -26,7 +26,15 @@ tauri-build = { version = "2", features = [] }
 # builds (audit #2317): `devtools` enables the WebView inspector in
 # production APK/AAB, and `tray-icon` is compiled on mobile where there
 # is no system tray.
-tauri = { version = "2", features = ["tray-icon"] }
+#
+# Pinned to Tauri >= 2.11 to track current releases. Note: tauri 2.11.x
+# still resolves `tao` 0.35.x (see Cargo.lock), so this bump does NOT by
+# itself fix the Android JNI panic on Rust_onActivityCreate when the
+# OAuth deep link arrives. The mitigation for that crash is
+# `android:launchMode="singleTop"` in AndroidManifest.xml, which delivers
+# the deep link to the running activity via onNewIntent instead of
+# recreating it.
+tauri = { version = "2.11", features = ["tray-icon"] }
 tauri-plugin-stronghold = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-deep-link = "2"
