@@ -1,0 +1,45 @@
+@page "/account-deletion"
+@model Notes.Api.Pages.AccountDeletionModel
+@{
+    Layout = "_Layout";
+    ViewData["Title"] = "Eliminar tu cuenta";
+}
+
+<article lang="es">
+    <header>
+        <h1>Eliminar tu cuenta</h1>
+        <div class="meta"><span>Notes</span></div>
+    </header>
+
+    <div class="note-content">
+        <h2>Desde la aplicación</h2>
+        <ol>
+            <li>Inicia sesión en la aplicación Notes.</li>
+            <li>Abre <strong>Perfil</strong>.</li>
+            <li>En la sección <strong>Eliminar cuenta</strong>, pulsa el botón y confirma. Si tu cuenta usa contraseña, tendrás que escribirla.</li>
+        </ol>
+
+        <h2>Qué se elimina</h2>
+        <p>Se eliminan tu cuenta y todos sus datos:</p>
+        <ul>
+            <li>correo electrónico, nombre visible, hash de la contraseña e identificador de Google o GitHub;</li>
+            <li>todas tus notas, pestañas y etiquetas;</li>
+            <li>los enlaces compartidos, que dejan de funcionar;</li>
+            <li>tus preferencias y tus sesiones activas.</li>
+        </ul>
+        <p>
+            La eliminación es <strong>inmediata e irreversible</strong>: no conservamos copias de tus datos
+            y no se pueden recuperar.
+        </p>
+
+        <h2>Solicitar la eliminación por correo</h2>
+        <p>
+            Si no puedes acceder a la aplicación, escribe a
+            <a href="mailto:@Model.ContactEmail">@Model.ContactEmail</a>
+            desde el correo asociado a tu cuenta, indicando que quieres eliminarla.
+            Atenderemos la solicitud en un plazo máximo de 30 días y te confirmaremos la eliminación.
+        </p>
+
+        <p>Más información en la <a href="/privacy">Política de privacidad</a>.</p>
+    </div>
+</article>

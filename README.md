@@ -218,6 +218,7 @@ Set production secrets in Dokploy environment panel (never in the repository).
 | GET | `/api/auth/oauth/github` | No | Redirect to GitHub login |
 | GET | `/api/auth/oauth/github/callback` | No | GitHub callback (browser) |
 | POST | `/api/auth/oauth/client/exchange` | No | Exchange one-time code for JWT (installed client) |
+| DELETE | `/api/user` | JWT | Permanently delete the account and all its data (`{ "password": "..." }` required for email/password accounts; OAuth accounts send no body) → `204` |
 
 ### Resources
 
@@ -227,6 +228,8 @@ Set production secrets in Dokploy environment panel (never in the repository).
 | GET/POST | `/api/tabs` | JWT | Manage tabs |
 | GET/POST | `/api/notes` | JWT | Manage notes |
 | GET/POST | `/api/tags` | JWT | Manage tags |
+| GET | `/privacy` | No | Public privacy policy page (Spanish) |
+| GET | `/account-deletion` | No | Public account deletion instructions page (Spanish) |
 
 ## API Documentation
 

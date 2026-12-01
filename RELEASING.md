@@ -123,8 +123,10 @@ before the first upload:
 - **Set up your app** → **Ads** (declare "No, my app does not contain ads")
 - **Set up your app** → **App content**:
   - **Privacy policy**: required for any app with sensitive permissions or
-    network access — point it at `https://donduque.dev/notes/privacy` (or
-    wherever you host it). Required even if you collect no data.
+    network access — point it at `https://notes-api.donduque.dev/privacy`
+    (served by the API, Razor Page `Pages/Privacy.cshtml`; contact email
+    comes from the `Legal:ContactEmail` setting). Required even if you
+    collect no data.
   - **App access**: confirm "All functionality is available without
     special access".
   - **Ads**: confirm "No, my app does not contain ads".
@@ -137,6 +139,10 @@ before the first upload:
     - Account info (email, profile) — required, encrypted in transit
     - App activity (notes content) — required, encrypted in transit,
       user can request deletion
+    - **Data deletion**: declare that users can delete their account from
+      the app (Perfil → Eliminar cuenta, `DELETE /api/user`) and give the
+      account deletion URL `https://notes-api.donduque.dev/account-deletion`
+      (public page that also explains how to request deletion by email).
     - App info and performance (crash logs) — optional
   - **Government apps**: declare "This app is not a government app".
   - **Financial features**: "This app does not provide any financial
