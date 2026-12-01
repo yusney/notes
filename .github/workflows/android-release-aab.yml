@@ -1,0 +1,142 @@
+name: Android release AAB (reusable)
+
+# Single source of truth for the signed Android release build. Both callers
+# run exactly these steps, so a broken command or Gradle change is caught on
+# the pull request instead of when a tag is pushed:
+#   - release.yml        signs with the upload keystore from repository secrets
+#   - release-check.yml  signs with a throwaway keystore (PRs get no secrets)
+
+on:
+  workflow_call:
+    inputs:
+      ephemeral-keystore:
+        description: "Sign with a throwaway keystore instead of the repository secrets."
+        type: boolean
+        default: false
+      retention-days:
+        description: "How long to keep the AAB workflow artifact."
+        type: number
+        default: 90
+    secrets:
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+      ANDROID_KEY_BASE64:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build signed AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      VITE_API_BASE_URL: "https://notes-api.donduque.dev"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: apps/client/pnpm-lock.yaml
+
+      - uses: actions/setup-java@v4
+        with: { distribution: "temurin", java-version: "17" }
+
+      - name: Install Android NDK
+        # Same approach as build.yml (android job): reuse the runner's
+        # preinstalled SDK, pin the NDK and export NDK_HOME for later steps.
+        # `android-actions/setup-android@v3` is avoided because it parses a
+        # multiline `packages:` input as one invalid package id.
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes 2>/dev/null | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" "ndk;26.1.10909125"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/client/src-tauri -> target"
+
+      - name: Install frontend dependencies
+        working-directory: apps/client
+        run: pnpm install --frozen-lockfile
+
+      - name: Initialize Android target (idempotent)
+        working-directory: apps/client
+        run: |
+          if [ ! -d src-tauri/gen/android ]; then
+            pnpm tauri android init --ci
+          else
+            echo "Android target already initialized — skipping tauri android init."
+          fi
+
+      - name: Apply release signing config to build.gradle.kts
+        working-directory: apps/client
+        # Idempotent: no-ops if the signing block is already present. See
+        # scripts/setup-android-signing.py for the regex work.
+        run: python3 ../../scripts/setup-android-signing.py
+
+      - name: Setup Android keystore
+        working-directory: apps/client/src-tauri/gen/android
+        # Repository secrets (release builds):
+        #   ANDROID_KEY_ALIAS    - alias used when generating the keystore (e.g. "upload")
+        #   ANDROID_KEY_PASSWORD - password set on the keystore (store and key)
+        #   ANDROID_KEY_BASE64   - base64-encoded contents of upload-keystore.jks
+        env:
+          EPHEMERAL: ${{ inputs.ephemeral-keystore }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+        run: |
+          KEYSTORE="$RUNNER_TEMP/keystore.jks"
+          if [ "$EPHEMERAL" = "true" ]; then
+            ANDROID_KEY_ALIAS="ci-check"
+            ANDROID_KEY_PASSWORD="$(openssl rand -hex 24)"
+            echo "::add-mask::$ANDROID_KEY_PASSWORD"
+            keytool -genkeypair -storetype PKCS12 -keystore "$KEYSTORE" \
+              -alias "$ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 1 \
+              -storepass "$ANDROID_KEY_PASSWORD" -keypass "$ANDROID_KEY_PASSWORD" \
+              -dname "CN=Notes CI check" > /dev/null
+          else
+            for name in ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_KEY_BASE64; do
+              if [ -z "${!name}" ]; then
+                echo "::error::Missing repository secret $name (see RELEASING.md)"
+                exit 1
+              fi
+            done
+            base64 -d <<< "$ANDROID_KEY_BASE64" > "$KEYSTORE"
+          fi
+          echo "keyAlias=$ANDROID_KEY_ALIAS" > keystore.properties
+          echo "password=$ANDROID_KEY_PASSWORD" >> keystore.properties
+          echo "storeFile=$KEYSTORE" >> keystore.properties
+
+      - name: Build release AAB
+        working-directory: apps/client
+        run: pnpm tauri android build --aab
+
+      - name: Verify AAB signature
+        run: |
+          AAB=apps/client/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
+          jarsigner -verify "$AAB" | tee "$RUNNER_TEMP/verify.txt"
+          grep -q "jar verified" "$RUNNER_TEMP/verify.txt"
+          keytool -printcert -jarfile "$AAB" | grep -m1 "SHA256:"
+
+      - name: Upload AAB as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notes-android-release-aab
+          path: apps/client/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}
