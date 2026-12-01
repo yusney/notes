@@ -186,17 +186,20 @@ trigger for both `release.yml` and the AAB build inside it.
 
 ### 3. Watch the CI
 
-`.github/workflows/release.yml` runs four jobs:
+`.github/workflows/release.yml` runs five jobs:
 
 - `test-backend` — .NET unit tests
 - `test-frontend` — vitest + tsc
 - `build-tauri` (matrix: ubuntu / windows / macos) — desktop installers
   via `tauri-apps/tauri-action@v0`
 - `build-android` — signed release AAB via `pnpm tauri android build --aab`
+- `attach-android` — attaches the AAB to the draft release once every
+  desktop build has finished
 
-The `build-android` job:
+`build-android` calls the reusable workflow
+`.github/workflows/android-release-aab.yml`, which:
 
-1. Sets up JDK 17, Android SDK 34, build-tools 34.0.0, NDK 26.1, Rust
+1. Sets up JDK 17, the runner's Android SDK, NDK 26.1 and the Rust
    Android targets.
 2. Runs `pnpm tauri android init --ci` (idempotent — no-op if
    `gen/android/` already exists).
@@ -204,11 +207,20 @@ The `build-android` job:
    `apps/client/src-tauri/gen/android/app/build.gradle.kts` via
    `python3 ../../scripts/setup-android-signing.py` (idempotent).
 4. Materialises `keystore.properties` from the three GitHub Secrets.
-5. Builds the universal AAB.
+5. Builds the universal AAB and verifies its signature with `jarsigner`.
 6. Uploads it as a workflow artifact (`notes-android-release-aab`,
    90-day retention).
-7. Attaches it to the **same** GitHub Release draft that
-   `tauri-action@v0` creates, via `gh release upload`.
+
+`attach-android` then uploads it as `Notes_<version>_universal.aab` to the
+**same** GitHub Release draft that `tauri-action@v0` creates. If a desktop
+build fails, `attach-android` is skipped: the AAB is still in the workflow
+artifact, and "Re-run failed jobs" attaches it.
+
+**Pre-tag check.** `.github/workflows/release-check.yml` runs the same
+reusable workflow on every pull request that touches the release workflows,
+the signing script, `gen/android/` or the client version/dependency files,
+signed with a throwaway keystore (pull requests get no secrets). A broken
+release build fails on the pull request, not on the tag.
 
 Total run time: 6-10 min on `ubuntu-latest` for the Android job.
 

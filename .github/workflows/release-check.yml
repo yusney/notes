@@ -1,0 +1,37 @@
+name: Release check (Android AAB)
+
+# Runs the exact Android release build from release.yml on pull requests that
+# can break it, signed with a throwaway keystore because pull requests get no
+# repository secrets. Catches a broken build command, Gradle change or signing
+# patch before a tag is pushed, instead of on the release run.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/workflows/release-check.yml"
+      - ".github/workflows/android-release-aab.yml"
+      - "scripts/setup-android-signing.py"
+      - "apps/client/src-tauri/gen/android/**"
+      - "apps/client/src-tauri/Cargo.toml"
+      - "apps/client/src-tauri/Cargo.lock"
+      - "apps/client/src-tauri/tauri.conf.json"
+      - "apps/client/package.json"
+      - "apps/client/pnpm-lock.yaml"
+  workflow_dispatch:
+
+concurrency:
+  group: release-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  android-aab:
+    name: Android release AAB (throwaway key)
+    uses: ./.github/workflows/android-release-aab.yml
+    with:
+      ephemeral-keystore: true
+      retention-days: 3
