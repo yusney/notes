@@ -201,7 +201,7 @@ jobs:
 
       - name: Build release AAB
         working-directory: apps/client
-        run: pnpm tauri android build -- --aab
+        run: pnpm tauri android build --aab
 
       - name: Upload AAB as workflow artifact
         uses: actions/upload-artifact@v4
