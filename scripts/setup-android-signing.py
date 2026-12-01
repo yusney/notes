@@ -3,7 +3,7 @@
 setup-android-signing.py — idempotently patch apps/client/src-tauri/gen/android/app/build.gradle.kts
 to add the release `signingConfigs` block + wire it into the `release` buildType.
 
-Runs in CI before `pnpm tauri android build -- --aab`. Safe to run multiple
+Runs in CI before `pnpm tauri android build --aab`. Safe to run multiple
 times: if the signing config is already present, it no-ops.
 
 The keystore path/password come from a sibling `keystore.properties` file
