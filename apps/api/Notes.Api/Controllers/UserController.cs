@@ -2,6 +2,8 @@ using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Notes.Application.Features.Users.Commands.DeleteAccount;
 using Notes.Application.Features.Users.Commands.ChangePassword;
 using Notes.Application.Features.Users.Commands.UpdatePreferences;
 using Notes.Application.Features.Users.Commands.UpdateProfile;
@@ -97,6 +99,24 @@ public class UserController : ControllerBase
         return Ok(result.Value);
     }
 
+    // DELETE /api/user
+    // Local accounts send { "password": "..." }; OAuth accounts may send no body.
+    [HttpDelete]
+    public async Task<IActionResult> DeleteAccount(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] DeleteAccountRequest? request,
+        CancellationToken ct)
+    {
+        var userId = GetUserId();
+        if (userId == Guid.Empty) return Unauthorized();
+
+        var result = await _mediator.Send(new DeleteAccountCommand(userId, request?.Password), ct);
+
+        if (!result.IsSuccess)
+            return BadRequest(new { errors = result.Errors });
+
+        return NoContent();
+    }
+
     private Guid GetUserId()
     {
         var sub = User.FindFirstValue("sub");
@@ -108,3 +128,4 @@ public class UserController : ControllerBase
 public record UpdateProfileRequest(string DisplayName);
 public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public record UpdatePreferencesRequest(Theme Theme, SortBy SortBy, SortOrder SortOrder);
+public record DeleteAccountRequest(string? Password);

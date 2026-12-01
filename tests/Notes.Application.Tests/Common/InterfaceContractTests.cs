@@ -39,6 +39,17 @@ public class InterfaceContractTests
         Assert.Equal(id, result!.Id);
     }
 
+    [Fact]
+    public async Task IUserRepository_DeleteWithAllDataAsync_IsCallableWithUserId()
+    {
+        var repo = Substitute.For<IUserRepository>();
+        var id = Guid.NewGuid();
+
+        await repo.DeleteWithAllDataAsync(id, CancellationToken.None);
+
+        await repo.Received(1).DeleteWithAllDataAsync(id, CancellationToken.None);
+    }
+
     // ── ITabRepository ────────────────────────────────────────────────────────
 
     [Fact]
