@@ -11,6 +11,7 @@ vi.mock("../api/client", async () => {
     apiClient: {
       get: vi.fn(),
       put: vi.fn(),
+      delete: vi.fn(),
     },
   };
 });
@@ -238,5 +239,45 @@ describe("ProfilePage (PR3 — mobile wrapper)", () => {
     // (REQ-LAY-01 — wide-viewport layout untouched).
     expect(screen.queryByTestId("app-bar")).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  });
+});
+
+describe("ProfilePage — delete account section (S2)", () => {
+  afterEach(() => cleanup());
+
+  it.each([
+    ["wide", false],
+    ["mobile", true],
+  ])("on %s viewports: shows the 'Eliminar cuenta' section that opens the confirmation dialog", async (_label, mobile) => {
+    mockMatchMedia(mobile);
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      provider: "Local",
+    });
+
+    renderProfilePage("/profile");
+
+    const heading = await screen.findByRole("heading", { name: /eliminar cuenta/i });
+    expect(heading).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /eliminar mi cuenta/i }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    // Provider "Local" (API casing) is a local account: password is required.
+    expect(screen.getByLabelText(/contraseña actual para confirmar/i)).toBeInTheDocument();
+  });
+
+  it("OAuth accounts get the dialog without a password field", async () => {
+    mockMatchMedia(false);
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      provider: "Google",
+    });
+
+    renderProfilePage("/profile");
+
+    fireEvent.click(await screen.findByRole("button", { name: /eliminar mi cuenta/i }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/contraseña actual para confirmar/i)).not.toBeInTheDocument();
   });
 });

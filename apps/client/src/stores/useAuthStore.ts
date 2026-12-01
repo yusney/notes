@@ -66,6 +66,14 @@ interface AuthState {
   register: (name: string, email: string, password: string, rememberMe?: boolean) => Promise<void>;
   loginWithOAuth: (accessToken: string, refreshToken: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Local-only sign-out: deletes the keychain token and resets auth state without calling the backend. */
+  clearSession: () => Promise<void>;
+  /**
+   * Permanently deletes the current account (`DELETE /api/user`). Local
+   * accounts must pass their current password; OAuth accounts pass none.
+   * On success the session is cleared locally (the server already revoked it).
+   */
+  deleteAccount: (password?: string) => Promise<void>;
   refreshAccessToken: () => Promise<void>;
   clearError: () => void;
 }
@@ -264,6 +272,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         body: JSON.stringify({ token: refreshToken }),
       }).catch(() => {});
     }
+    await get().clearSession();
+  },
+
+  clearSession: async () => {
     await clearToken();
     set({
       user: null,
@@ -272,6 +284,39 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       isInitialized: true,
       error: null,
     });
+  },
+
+  // Raw fetch (like logout) because apiClient.delete() sends no body.
+  // Mirrors apiClient's single refresh-and-retry on 401.
+  deleteAccount: async (password?: string) => {
+    const send = () => {
+      const { accessToken } = get();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (accessToken) {
+        headers["Authorization"] = `Bearer ${accessToken}`;
+      }
+      return fetch(`${getApiBaseUrl()}/api/user`, {
+        method: "DELETE",
+        headers,
+        body: JSON.stringify(password !== undefined ? { password } : {}),
+      });
+    };
+    let res = await send();
+    if (res.status === 401) {
+      await get().refreshAccessToken();
+      if (get().isAuthenticated) res = await send();
+    }
+    if (!res.ok) {
+      let message = "No se pudo eliminar la cuenta";
+      try {
+        const body = await res.json();
+        message = body?.errors?.[0] ?? body?.message ?? message;
+      } catch {
+        // ignore parse error
+      }
+      throw new ApiClientError(message, res.status);
+    }
+    await get().clearSession();
   },
 
   // Called by the API client interceptor on 401.

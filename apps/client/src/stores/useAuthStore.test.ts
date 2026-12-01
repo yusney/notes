@@ -398,6 +398,128 @@ describe("useAuthStore", () => {
     });
   });
 
+  describe("clearSession / deleteAccount (S2)", () => {
+    const signedIn = {
+      user: { id: "1", email: "a@b.com", name: "Test" },
+      accessToken: "access-token-xyz",
+      isAuthenticated: true,
+    };
+
+    async function mockKeychain() {
+      const { invoke } = await import("@tauri-apps/api/core");
+      vi.mocked(invoke).mockClear();
+      vi.mocked(invoke).mockImplementation((cmd: string) => {
+        if (cmd === "load_token") return Promise.resolve("stored-refresh-token");
+        return Promise.resolve();
+      });
+      return vi.mocked(invoke);
+    }
+
+    function calledUrls(fetchMock: ReturnType<typeof vi.fn>): string[] {
+      return fetchMock.mock.calls.map((call) => String(call[0]));
+    }
+
+    it("logout still revokes on the backend, deletes the keychain token and resets state", async () => {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+      global.fetch = fetchMock;
+      const invoke = await mockKeychain();
+      act(() => useAuthStore.setState(signedIn));
+
+      await act(async () => {
+        await useAuthStore.getState().logout();
+      });
+
+      expect(calledUrls(fetchMock).some((u) => u.endsWith("/api/auth/logout"))).toBe(true);
+      expect(invoke).toHaveBeenCalledWith("delete_token");
+      const state = useAuthStore.getState();
+      expect(state.user).toBeNull();
+      expect(state.accessToken).toBeNull();
+      expect(state.isAuthenticated).toBe(false);
+      expect(state.isInitialized).toBe(true);
+      expect(state.error).toBeNull();
+    });
+
+    it("clearSession resets state and deletes the keychain token without calling the backend", async () => {
+      const fetchMock = vi.fn();
+      global.fetch = fetchMock;
+      const invoke = await mockKeychain();
+      act(() => useAuthStore.setState(signedIn));
+
+      await act(async () => {
+        await useAuthStore.getState().clearSession();
+      });
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(invoke).toHaveBeenCalledWith("delete_token");
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+      expect(useAuthStore.getState().user).toBeNull();
+      expect(useAuthStore.getState().accessToken).toBeNull();
+    });
+
+    it("deleteAccount sends DELETE /api/user with the password and bearer token, then clears the session locally", async () => {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204, json: async () => null });
+      global.fetch = fetchMock;
+      await mockKeychain();
+      act(() => useAuthStore.setState(signedIn));
+
+      await act(async () => {
+        await useAuthStore.getState().deleteAccount("secret-pass");
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url.endsWith("/api/user")).toBe(true);
+      expect(init.method).toBe("DELETE");
+      expect(JSON.parse(String(init.body))).toEqual({ password: "secret-pass" });
+      const headers = init.headers as Record<string, string>;
+      expect(headers["Authorization"]).toBe("Bearer access-token-xyz");
+      expect(headers["Content-Type"]).toBe("application/json");
+      expect(calledUrls(fetchMock).some((u) => u.endsWith("/api/auth/logout"))).toBe(false);
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+      expect(useAuthStore.getState().accessToken).toBeNull();
+    });
+
+    it("deleteAccount without a password sends an empty body (OAuth accounts)", async () => {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204, json: async () => null });
+      global.fetch = fetchMock;
+      await mockKeychain();
+      act(() => useAuthStore.setState(signedIn));
+
+      await act(async () => {
+        await useAuthStore.getState().deleteAccount();
+      });
+
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(JSON.parse(String(init.body))).toEqual({});
+    });
+
+    it("deleteAccount rejects with the API error message and keeps the session on 400", async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 400,
+        json: async () => ({ errors: ["Invalid password."] }),
+      });
+      global.fetch = fetchMock;
+      const invoke = await mockKeychain();
+      act(() => useAuthStore.setState(signedIn));
+
+      let caught: unknown;
+      await act(async () => {
+        try {
+          await useAuthStore.getState().deleteAccount("wrong");
+        } catch (err) {
+          caught = err;
+        }
+      });
+
+      expect(caught).toBeInstanceOf(Error);
+      expect((caught as Error).message).toBe("Invalid password.");
+      expect(invoke).not.toHaveBeenCalledWith("delete_token");
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      expect(useAuthStore.getState().accessToken).toBe("access-token-xyz");
+    });
+  });
+
   describe("initialize without Tauri runtime", () => {
     it("recovers when restoreToken throws (browser/jsdom dev mode)", async () => {
       // Simulate plain browser dev: invoke() is unavailable and throws.
