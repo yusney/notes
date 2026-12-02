@@ -513,10 +513,67 @@ describe("useAuthStore", () => {
       });
 
       expect(caught).toBeInstanceOf(Error);
-      expect((caught as Error).message).toBe("Invalid password.");
+      expect((caught as Error).message).toBe("La contraseña no es correcta.");
       expect(invoke).not.toHaveBeenCalledWith("delete_token");
       expect(useAuthStore.getState().isAuthenticated).toBe(true);
       expect(useAuthStore.getState().accessToken).toBe("access-token-xyz");
+    });
+
+    it("deleteAccount on 401 refreshes the token and resends DELETE with the new bearer", async () => {
+      const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (String(url).endsWith("/api/auth/refresh")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({ accessToken: "fresh-access-token", refreshToken: "stored-refresh-token" }),
+          });
+        }
+        const auth = (init?.headers as Record<string, string>)?.["Authorization"];
+        return Promise.resolve(
+          auth === "Bearer fresh-access-token"
+            ? { ok: true, status: 204, json: async () => null }
+            : { ok: false, status: 401, json: async () => ({}) },
+        );
+      });
+      global.fetch = fetchMock;
+      await mockKeychain();
+      act(() => useAuthStore.setState(signedIn));
+
+      await act(async () => {
+        await useAuthStore.getState().deleteAccount("secret-pass");
+      });
+
+      const deleteCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/api/user"));
+      expect(deleteCalls).toHaveLength(2);
+      const retryHeaders = (deleteCalls[1][1] as RequestInit).headers as Record<string, string>;
+      expect(retryHeaders["Authorization"]).toBe("Bearer fresh-access-token");
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    });
+
+    it("deleteAccount on 401 with a failed refresh rejects without resending DELETE", async () => {
+      const fetchMock = vi.fn().mockImplementation((url: string) =>
+        Promise.resolve(
+          String(url).endsWith("/api/auth/refresh")
+            ? { ok: false, status: 401, json: async () => ({}) }
+            : { ok: false, status: 401, json: async () => ({}) },
+        ),
+      );
+      global.fetch = fetchMock;
+      await mockKeychain();
+      act(() => useAuthStore.setState(signedIn));
+
+      let caught: unknown;
+      await act(async () => {
+        try {
+          await useAuthStore.getState().deleteAccount("secret-pass");
+        } catch (err) {
+          caught = err;
+        }
+      });
+
+      expect(caught).toBeInstanceOf(Error);
+      const deleteCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/api/user"));
+      expect(deleteCalls).toHaveLength(1);
     });
   });
 

@@ -159,6 +159,35 @@ describe("ProfilePage", () => {
     });
     expect(screen.queryByLabelText(/contraseña actual/i)).not.toBeInTheDocument();
   });
+
+  it("shows change password form for the API's 'Local' provider casing", async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      provider: "Local",
+    });
+
+    renderProfilePage();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/contraseña actual/i)).toBeInTheDocument();
+    });
+  });
+
+  it("does not show change password form for the API's 'Google' provider", async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      provider: "Google",
+    });
+
+    renderProfilePage();
+
+    await waitFor(() => {
+      expect(screen.getByText(/google/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByLabelText(/contraseña actual/i)).not.toBeInTheDocument();
+  });
 });
 
 describe("ProfilePage (PR3 — mobile wrapper)", () => {

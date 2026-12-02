@@ -82,6 +82,11 @@ interface AuthState {
 // runtime URL after `loadRuntimeConfig()` resolves. REQ-PERF-01.
 const authApiClient = createApiClient({ getBaseUrl: getApiBaseUrl });
 
+// The API answers in English; the UI is Spanish.
+const DELETE_ACCOUNT_ERRORS: Record<string, string> = {
+  "Invalid password.": "La contraseña no es correcta.",
+};
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   accessToken: null,
@@ -310,7 +315,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       let message = "No se pudo eliminar la cuenta";
       try {
         const body = await res.json();
-        message = body?.errors?.[0] ?? body?.message ?? message;
+        const apiMessage: string | undefined = body?.errors?.[0] ?? body?.message;
+        message = (apiMessage && DELETE_ACCOUNT_ERRORS[apiMessage]) ?? apiMessage ?? message;
       } catch {
         // ignore parse error
       }

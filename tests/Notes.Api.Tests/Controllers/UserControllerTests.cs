@@ -159,7 +159,7 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
         var survivorId = await GetUserIdAsync(survivor);
         await CreateNoteWithTagAndShareLinkAsync(survivor);
 
-        var response = await victim.SendAsync(DeleteAccountRequest(new { password = "SecurePass1!" }));
+        var response = await victim.SendAsync(BuildDeleteAccountRequest(new { password = "SecurePass1!" }));
 
         response.StatusCode.Should().Be(HttpStatusCode.NoContent);
 
@@ -192,7 +192,7 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
     {
         var (client, email) = await RegisterAsync("Keep Me");
 
-        var response = await client.SendAsync(DeleteAccountRequest(new { password = "WrongPass1!" }));
+        var response = await client.SendAsync(BuildDeleteAccountRequest(new { password = "WrongPass1!" }));
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -272,7 +272,7 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
         client.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", regBody.GetProperty("accessToken").GetString()!);
 
-        (await client.SendAsync(DeleteAccountRequest(new { password = "SecurePass1!" })))
+        (await client.SendAsync(BuildDeleteAccountRequest(new { password = "SecurePass1!" })))
             .StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         var refresh = await _factory.CreateClient().PostAsJsonAsync("/api/auth/refresh", new { token = refreshToken });
@@ -281,15 +281,29 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
     }
 
     [Fact]
+    public async Task DeleteAccount_RetryAfterSuccess_Returns204()
+    {
+        // The first 204 can be lost on a flaky network; the retry with the
+        // same token must converge instead of failing with "User not found."
+        var (client, _) = await RegisterAsync("Retry Victim");
+
+        (await client.SendAsync(BuildDeleteAccountRequest(new { password = "SecurePass1!" })))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var retry = await client.SendAsync(BuildDeleteAccountRequest(new { password = "SecurePass1!" }));
+
+        retry.StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
     public async Task DeleteAccount_Unauthenticated_Returns401()
     {
         var response = await _factory.CreateClient()
-            .SendAsync(DeleteAccountRequest(new { password = "SecurePass1!" }));
+            .SendAsync(BuildDeleteAccountRequest(new { password = "SecurePass1!" }));
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
-    private static HttpRequestMessage DeleteAccountRequest(object body) =>
+    private static HttpRequestMessage BuildDeleteAccountRequest(object body) =>
         new(HttpMethod.Delete, "/api/user") { Content = JsonContent.Create(body) };
 
     private async Task<(HttpClient Client, string Email)> RegisterAsync(string displayName)

@@ -87,16 +87,16 @@ public class DeleteAccountCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_UnknownUser_FailsAndDeletesNothing()
+    public async Task Handle_AlreadyDeletedUser_SucceedsIdempotentlyAndDeletesNothing()
     {
+        // A retry after a lost 204 must converge: the account is already gone.
         var userId = Guid.NewGuid();
         _userRepo.GetByIdAsync(userId, Arg.Any<CancellationToken>()).Returns((User?)null);
 
         var result = await CreateHandler().Handle(
             new DeleteAccountCommand(userId, "SecurePass1!"), CancellationToken.None);
 
-        Assert.False(result.IsSuccess);
-        Assert.Contains("not found", result.Errors[0], StringComparison.OrdinalIgnoreCase);
+        Assert.True(result.IsSuccess);
         await _userRepo.DidNotReceiveWithAnyArgs().DeleteWithAllDataAsync(default, default);
         await _uow.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
     }

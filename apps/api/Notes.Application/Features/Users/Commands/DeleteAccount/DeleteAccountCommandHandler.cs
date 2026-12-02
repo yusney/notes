@@ -23,8 +23,9 @@ public class DeleteAccountCommandHandler : IRequestHandler<DeleteAccountCommand,
     public async Task<Result> Handle(DeleteAccountCommand request, CancellationToken cancellationToken)
     {
         var user = await _userRepository.GetByIdAsync(request.UserId, cancellationToken);
+        // Already gone: a retry after a lost 204 converges instead of failing.
         if (user is null)
-            return Result.Fail("User not found.");
+            return Result.Ok();
 
         // Accounts with a password must re-authenticate before a destructive action.
         if (user.PasswordHash is not null)

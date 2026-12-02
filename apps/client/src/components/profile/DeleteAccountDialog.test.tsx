@@ -93,7 +93,7 @@ describe("DeleteAccountDialog", () => {
     fireEvent.change(screen.getByLabelText(/contraseña actual/i), { target: { value: "wrong" } });
     fireEvent.click(confirmButton());
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid password.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("La contraseña no es correcta.");
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
     expect(useAuthStore.getState().accessToken).toBe("tok");
     expect(navigateMock).not.toHaveBeenCalled();
