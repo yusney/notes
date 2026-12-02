@@ -135,7 +135,9 @@ jobs:
 
       - name: Verify 16 KB page alignment of native libraries
         # Google Play requires 16 KB page support for apps targeting Android 15+.
-        # Every LOAD segment of every bundled .so must be aligned to 0x4000 or more.
+        # 16 KB pages exist only on 64-bit devices, so every LOAD segment of every
+        # arm64-v8a and x86_64 .so must be aligned to 0x4000 or more. 32-bit ABIs
+        # (armeabi-v7a, x86) keep 4 KB alignment and are not checked.
         run: |
           AAB=apps/client/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
           READELF="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
@@ -144,8 +146,8 @@ jobs:
           set -euo pipefail
           [ -x "$READELF" ] || { echo "::error::llvm-readelf not found at $READELF"; exit 1; }
           unzip -q "$AAB" 'base/lib/*' -d "$LIBS"
-          mapfile -t SOS < <(find "$LIBS" -name '*.so')
-          [ "${#SOS[@]}" -gt 0 ] || { echo "::error::No native libraries found in the AAB"; exit 1; }
+          mapfile -t SOS < <(find "$LIBS" \( -path '*/arm64-v8a/*.so' -o -path '*/x86_64/*.so' \))
+          [ "${#SOS[@]}" -gt 0 ] || { echo "::error::No 64-bit native libraries found in the AAB"; exit 1; }
           status=0
           for so in "${SOS[@]}"; do
             # A plain assignment propagates readelf's exit status, so set -e aborts on failure;
@@ -160,7 +162,7 @@ jobs:
               fi
             done
           done
-          [ "$status" -eq 0 ] && echo "Checked ${#SOS[@]} native libraries: all 16 KB aligned."
+          [ "$status" -eq 0 ] && echo "Checked ${#SOS[@]} 64-bit native libraries: all 16 KB aligned."
           exit "$status"
 
       - name: Upload AAB as workflow artifact
