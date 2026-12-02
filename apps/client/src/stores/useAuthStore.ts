@@ -53,6 +53,15 @@ async function fetchProfile(accessToken: string): Promise<User | null> {
 
 // ─── Store interface ──────────────────────────────────────────────────────────
 
+/**
+ * Outcome of `deleteAccount`:
+ * - `"deleted"`: the server deleted the account and the local session was cleared.
+ * - `"signed-out"`: the session expired (401 and the refresh failed), so
+ *   `refreshAccessToken` already logged out; nothing was deleted and the user
+ *   must sign in again.
+ */
+export type DeleteAccountResult = "deleted" | "signed-out";
+
 interface AuthState {
   user: User | null;
   accessToken: string | null;
@@ -66,6 +75,16 @@ interface AuthState {
   register: (name: string, email: string, password: string, rememberMe?: boolean) => Promise<void>;
   loginWithOAuth: (accessToken: string, refreshToken: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Local-only sign-out: deletes the keychain token and resets auth state without calling the backend. */
+  clearSession: () => Promise<void>;
+  /**
+   * Permanently deletes the current account (`DELETE /api/user`). Local
+   * accounts must pass their current password; OAuth accounts pass none.
+   * On success the session is cleared locally (the server already revoked it).
+   * Resolves `"signed-out"` instead of rejecting when the session expired
+   * during the call; rejects only with a delete error the user can act on.
+   */
+  deleteAccount: (password?: string) => Promise<DeleteAccountResult>;
   refreshAccessToken: () => Promise<void>;
   clearError: () => void;
 }
@@ -73,6 +92,13 @@ interface AuthState {
 // Lazy URL resolution via `getBaseUrl` — ensures login/register hit the
 // runtime URL after `loadRuntimeConfig()` resolves. REQ-PERF-01.
 const authApiClient = createApiClient({ getBaseUrl: getApiBaseUrl });
+
+// The API answers in English; the UI is Spanish.
+const DELETE_ACCOUNT_ERRORS: Record<string, string> = {
+  "Invalid password.": "La contraseña no es correcta.",
+  "Account deletion conflicted with another change. Try again.":
+    "No se pudo eliminar la cuenta porque cambió al mismo tiempo. Intentá de nuevo.",
+};
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
@@ -264,6 +290,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         body: JSON.stringify({ token: refreshToken }),
       }).catch(() => {});
     }
+    await get().clearSession();
+  },
+
+  clearSession: async () => {
     await clearToken();
     set({
       user: null,
@@ -272,6 +302,44 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       isInitialized: true,
       error: null,
     });
+  },
+
+  // Raw fetch (like logout) because apiClient.delete() sends no body.
+  // Mirrors apiClient's single refresh-and-retry on 401.
+  deleteAccount: async (password?: string): Promise<DeleteAccountResult> => {
+    const send = () => {
+      const { accessToken } = get();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (accessToken) {
+        headers["Authorization"] = `Bearer ${accessToken}`;
+      }
+      return fetch(`${getApiBaseUrl()}/api/user`, {
+        method: "DELETE",
+        headers,
+        body: JSON.stringify(password !== undefined ? { password } : {}),
+      });
+    };
+    let res = await send();
+    if (res.status === 401) {
+      await get().refreshAccessToken();
+      // A failed refresh already logged out (session cleared): this is an
+      // expired session, not a delete error.
+      if (!get().isAuthenticated) return "signed-out";
+      res = await send();
+    }
+    if (!res.ok) {
+      let message = "No se pudo eliminar la cuenta";
+      try {
+        const body = await res.json();
+        const apiMessage: string | undefined = body?.errors?.[0] ?? body?.message;
+        message = (apiMessage && DELETE_ACCOUNT_ERRORS[apiMessage]) ?? apiMessage ?? message;
+      } catch {
+        // ignore parse error
+      }
+      throw new ApiClientError(message, res.status);
+    }
+    await get().clearSession();
+    return "deleted";
   },
 
   // Called by the API client interceptor on 401.

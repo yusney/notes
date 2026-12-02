@@ -35,7 +35,7 @@ namespace Notes.Infrastructure.Migrations
 
                     b.HasIndex("TagId");
 
-                    b.ToTable("NoteTags", (string)null);
+                    b.ToTable("NoteTags");
                 });
 
             modelBuilder.Entity("Notes.Domain.Entities.Note", b =>
@@ -362,6 +362,15 @@ namespace Notes.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Notes.Domain.Entities.PasswordResetToken", b =>
+                {
+                    b.HasOne("Notes.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Notes.Domain.Entities.RefreshToken", b =>
                 {
                     b.HasOne("Notes.Domain.Entities.User", null)
@@ -389,6 +398,15 @@ namespace Notes.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Notes.Domain.Entities.Tag", b =>
+                {
+                    b.HasOne("Notes.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Notes.Domain.Entities.User", b =>
                 {
                     b.OwnsOne("Notes.Domain.ValueObjects.Email", "Email", b1 =>
@@ -408,7 +426,7 @@ namespace Notes.Infrastructure.Migrations
                                 .IsUnique()
                                 .HasDatabaseName("IX_Users_Email");
 
-                            b1.ToTable("Users", (string)null);
+                            b1.ToTable("Users");
 
                             b1.WithOwner()
                                 .HasForeignKey("UserId");

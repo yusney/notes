@@ -32,5 +32,11 @@ internal sealed class TagConfiguration : IEntityTypeConfiguration<Tag>
 
         builder.HasIndex(t => t.UserId)
             .HasDatabaseName("IX_Tags_UserId");
+
+        // Deleting a user removes their tags (and, through NoteTags' cascade, their tag links).
+        builder.HasOne<User>()
+            .WithMany()
+            .HasForeignKey(t => t.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }

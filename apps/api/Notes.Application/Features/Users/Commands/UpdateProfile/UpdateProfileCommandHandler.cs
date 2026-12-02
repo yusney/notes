@@ -27,11 +27,6 @@ public class UpdateProfileCommandHandler : IRequestHandler<UpdateProfileCommand,
         await _userRepository.UpdateAsync(user, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        return Result<UserProfileDto>.Ok(new UserProfileDto(
-            user.Id,
-            user.DisplayName,
-            user.Email.Value,
-            user.Provider.ToString(),
-            user.CreatedAt));
+        return Result<UserProfileDto>.Ok(UserProfileDto.From(user));
     }
 }

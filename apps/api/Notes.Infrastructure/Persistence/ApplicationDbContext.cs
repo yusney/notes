@@ -37,4 +37,20 @@ public sealed class ApplicationDbContext : DbContext, IUnitOfWork
 
     public new Task<int> SaveChangesAsync(CancellationToken ct = default)
         => base.SaveChangesAsync(ct);
+
+    public async Task<bool> TrySaveChangesAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await base.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // The save ran in one transaction and was rolled back. Drop the stale pending
+            // changes so later queries on this context reflect the database.
+            ChangeTracker.Clear();
+            return false;
+        }
+    }
 }

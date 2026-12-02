@@ -11,6 +11,7 @@ vi.mock("../api/client", async () => {
     apiClient: {
       get: vi.fn(),
       put: vi.fn(),
+      delete: vi.fn(),
     },
   };
 });
@@ -158,6 +159,35 @@ describe("ProfilePage", () => {
     });
     expect(screen.queryByLabelText(/contraseña actual/i)).not.toBeInTheDocument();
   });
+
+  it("shows change password form for the API's 'Local' provider casing", async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      provider: "Local",
+    });
+
+    renderProfilePage();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/contraseña actual/i)).toBeInTheDocument();
+    });
+  });
+
+  it("does not show change password form for the API's 'Google' provider", async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      provider: "Google",
+    });
+
+    renderProfilePage();
+
+    await waitFor(() => {
+      expect(screen.getByText(/google/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByLabelText(/contraseña actual/i)).not.toBeInTheDocument();
+  });
 });
 
 describe("ProfilePage (PR3 — mobile wrapper)", () => {
@@ -238,5 +268,90 @@ describe("ProfilePage (PR3 — mobile wrapper)", () => {
     // (REQ-LAY-01 — wide-viewport layout untouched).
     expect(screen.queryByTestId("app-bar")).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  });
+});
+
+describe("ProfilePage — delete account section (S2)", () => {
+  afterEach(() => cleanup());
+
+  it.each([
+    ["wide", false],
+    ["mobile", true],
+  ])("on %s viewports: shows the 'Eliminar cuenta' section that opens the confirmation dialog", async (_label, mobile) => {
+    mockMatchMedia(mobile);
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      provider: "Local",
+    });
+
+    renderProfilePage("/profile");
+
+    const heading = await screen.findByRole("heading", { name: /eliminar cuenta/i });
+    expect(heading).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /eliminar mi cuenta/i }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    // Provider "Local" (API casing) is a local account: password is required.
+    expect(screen.getByLabelText(/contraseña actual para confirmar/i)).toBeInTheDocument();
+  });
+
+  it("OAuth accounts get the dialog without a password field", async () => {
+    mockMatchMedia(false);
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      provider: "Google",
+    });
+
+    renderProfilePage("/profile");
+
+    fireEvent.click(await screen.findByRole("button", { name: /eliminar mi cuenta/i }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/contraseña actual para confirmar/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("ProfilePage — delete dialog password (S6)", () => {
+  beforeEach(() => mockMatchMedia(false));
+
+  async function openDeleteDialog(profile: Record<string, unknown>) {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      ...profile,
+    });
+    renderProfilePage();
+    fireEvent.click(await screen.findByRole("button", { name: /eliminar mi cuenta/i }));
+    await screen.findByRole("dialog");
+  }
+
+  it("asks for the password when a Google account has a password (hasPassword: true)", async () => {
+    await openDeleteDialog({ provider: "Google", hasPassword: true });
+    expect(screen.getByLabelText(/contraseña actual para confirmar/i)).toBeInTheDocument();
+  });
+
+  it("does not ask for the password when the account has none (hasPassword: false)", async () => {
+    await openDeleteDialog({ provider: "Local", hasPassword: false });
+    expect(screen.queryByLabelText(/contraseña actual para confirmar/i)).not.toBeInTheDocument();
+  });
+
+  it("falls back to the provider when the API omits hasPassword (local asks, OAuth does not)", async () => {
+    await openDeleteDialog({ provider: "Local" });
+    expect(screen.getByLabelText(/contraseña actual para confirmar/i)).toBeInTheDocument();
+    cleanup();
+
+    await openDeleteDialog({ provider: "GitHub" });
+    expect(screen.queryByLabelText(/contraseña actual para confirmar/i)).not.toBeInTheDocument();
+  });
+
+  it("shows the change password form for an OAuth account that has a password", async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      provider: "Google",
+      hasPassword: true,
+    });
+    renderProfilePage();
+    expect(await screen.findByRole("heading", { name: /cambiar contraseña/i })).toBeInTheDocument();
   });
 });

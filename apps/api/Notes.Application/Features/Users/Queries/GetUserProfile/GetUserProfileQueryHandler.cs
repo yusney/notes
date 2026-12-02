@@ -17,11 +17,6 @@ public class GetUserProfileQueryHandler : IRequestHandler<GetUserProfileQuery, R
         if (user is null)
             return Result<UserProfileDto>.Fail("User not found.");
 
-        return Result<UserProfileDto>.Ok(new UserProfileDto(
-            user.Id,
-            user.DisplayName,
-            user.Email.Value,
-            user.Provider.ToString(),
-            user.CreatedAt));
+        return Result<UserProfileDto>.Ok(UserProfileDto.From(user));
     }
 }

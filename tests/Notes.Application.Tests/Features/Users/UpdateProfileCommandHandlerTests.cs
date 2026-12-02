@@ -26,6 +26,7 @@ public class UpdateProfileCommandHandlerTests
 
         Assert.True(result.IsSuccess);
         Assert.Equal("Bobby", result.Value!.DisplayName);
+        Assert.True(result.Value.HasPassword);
         await _uow.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 

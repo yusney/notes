@@ -1,7 +1,8 @@
-import { useReducer, useEffect } from "react";
+import { useReducer, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiClient } from "../api/client";
 import { PasswordInput } from "../components/ui/PasswordInput";
+import { DeleteAccountDialog } from "../components/profile/DeleteAccountDialog";
 import { MobileShell } from "../components/layout/MobileShell";
 import { MobilePageFrame } from "../components/layout/MobilePageFrame";
 import { useIsMobileViewport } from "../hooks/useIsMobileViewport";
@@ -10,6 +11,8 @@ interface UserProfile {
   name: string;
   email: string;
   provider: string;
+  /** True when the account has a password (local, or OAuth after a password reset). Older APIs omit it. */
+  hasPassword?: boolean;
 }
 
 interface ProfileState {
@@ -72,6 +75,7 @@ export function ProfilePage() {
   // foldables, browser zoom toggle) instead of being a one-shot
   // measurement at mount.
   const isMobile = useIsMobileViewport();
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
 
   useEffect(() => {
     apiClient
@@ -104,7 +108,12 @@ export function ProfilePage() {
     }
   };
 
-  const isOAuth = profile && profile.provider !== "local";
+  // The server requires the current password (delete account, change
+  // password) exactly when the account has one, which includes OAuth users
+  // who set a password via reset. Older APIs don't send `hasPassword`: fall
+  // back to the provider, serialized as "Local"/"Google"/"GitHub" (compare
+  // case-insensitively).
+  const hasPassword = profile?.hasPassword ?? profile?.provider?.toLowerCase() === "local";
 
   // PR3 — mobile wrapper. On mobile we mount the entire content inside
   // <MobileShell> so the user gets the AppBar (with back chevron) +
@@ -164,7 +173,7 @@ export function ProfilePage() {
           </section>
         )}
 
-        {!isOAuth && (
+        {(!profile || hasPassword) && (
           <section className="space-y-4">
             <h2 className="text-base font-medium text-text-primary">Cambiar contraseña</h2>
             <form onSubmit={handleChangePassword} className="space-y-3">
@@ -198,6 +207,28 @@ export function ProfilePage() {
                 {isLoading ? "Guardando…" : "Cambiar contraseña"}
               </button>
             </form>
+          </section>
+        )}
+
+        {profile && (
+          <section className="space-y-3 border-t border-border pt-6">
+            <h2 className="text-base font-medium text-danger">Eliminar cuenta</h2>
+            <p className="text-xs text-text-secondary">
+              Elimina tu cuenta y todas tus notas, pestañas, etiquetas y enlaces compartidos de forma
+              permanente.
+            </p>
+            <button
+              type="button"
+              onClick={() => setIsDeleteOpen(true)}
+              className="text-sm px-4 py-2 border border-danger text-danger hover:bg-danger hover:text-danger-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+            >
+              Eliminar mi cuenta
+            </button>
+            <DeleteAccountDialog
+              open={isDeleteOpen}
+              onClose={() => setIsDeleteOpen(false)}
+              requiresPassword={hasPassword}
+            />
           </section>
         )}
       </div>

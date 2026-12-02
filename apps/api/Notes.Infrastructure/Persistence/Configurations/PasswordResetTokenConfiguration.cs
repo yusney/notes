@@ -37,5 +37,11 @@ internal sealed class PasswordResetTokenConfiguration : IEntityTypeConfiguration
 
         builder.Property(prt => prt.IsUsed)
             .IsRequired();
+
+        // Deleting a user removes their password reset tokens.
+        builder.HasOne<User>()
+            .WithMany()
+            .HasForeignKey(prt => prt.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }

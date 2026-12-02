@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Notes.Domain.Entities;
 using Notes.Domain.ValueObjects;
 using Notes.Infrastructure.Persistence.Repositories;
@@ -98,5 +99,68 @@ public sealed class UserRepositoryTests
         var readRepo = new UserRepository(readDb);
         var found = await readRepo.GetByIdAsync(userId);
         found!.DisplayName.Should().Be("Updated Name");
+    }
+
+    // ── DeleteWithAllDataAsync ────────────────────────────────────────────────
+
+    [Fact]
+    public async Task DeleteWithAllDataAsync_RemovesUserAndAllOwnedRows_KeepsOtherUsersData()
+    {
+        var (victimId, victimNoteId, victimTagId) = await SeedUserWithAllDataAsync("victim");
+        var (otherId, otherNoteId, otherTagId) = await SeedUserWithAllDataAsync("other");
+
+        await using (var deleteDb = _fixture.CreateDbContext())
+        {
+            var repo = new UserRepository(deleteDb);
+            await repo.DeleteWithAllDataAsync(victimId);
+            await deleteDb.SaveChangesAsync();
+        }
+
+        await using var db = _fixture.CreateDbContext();
+        (await CountOwnedRowsAsync(db, victimId, victimNoteId, victimTagId)).Should().Be(0);
+        (await db.Users.CountAsync(u => u.Id == victimId)).Should().Be(0);
+
+        // 1 note, 1 tab, 1 tag, 1 note-tag link, 1 shared link, 1 refresh token, 1 reset token, 1 preferences
+        (await CountOwnedRowsAsync(db, otherId, otherNoteId, otherTagId)).Should().Be(8);
+        (await db.Users.CountAsync(u => u.Id == otherId)).Should().Be(1);
+    }
+
+    private async Task<(Guid UserId, Guid NoteId, Guid TagId)> SeedUserWithAllDataAsync(string label)
+    {
+        await using var db = _fixture.CreateDbContext();
+        var userId = Guid.NewGuid();
+        var user = User.CreateLocal(userId, new Email($"{label}-{userId:N}@example.com"), "Delete Me", "$2b$12$fakehash");
+        var tab = new Tab(Guid.NewGuid(), userId, "General", 0);
+        var tag = Tag.Create(userId, $"tag-{label}");
+        var note = new Note(Guid.NewGuid(), userId, tab.Id, "Title", "Content", "en", DateTime.UtcNow);
+        note.AddTag(tag);
+
+        db.Users.Add(user);
+        db.Tabs.Add(tab);
+        db.Tags.Add(tag);
+        db.Notes.Add(note);
+        db.SharedLinks.Add(SharedLink.Create(note.Id, userId));
+        db.RefreshTokens.Add(new RefreshToken(Guid.NewGuid(), userId, $"rt-{Guid.NewGuid():N}", DateTime.UtcNow));
+        db.PasswordResetTokens.Add(PasswordResetToken.Create(userId).Token);
+        db.UserPreferences.Add(UserPreferences.Create(userId));
+        await db.SaveChangesAsync();
+
+        return (userId, note.Id, tag.Id);
+    }
+
+    private static async Task<int> CountOwnedRowsAsync(Notes.Infrastructure.Persistence.ApplicationDbContext db, Guid userId, Guid noteId, Guid tagId)
+    {
+        var noteTags = await db.Database
+            .SqlQuery<int>($"SELECT COUNT(*)::int AS \"Value\" FROM \"NoteTags\" WHERE \"NoteId\" = {noteId} OR \"TagId\" = {tagId}")
+            .SingleAsync();
+
+        return noteTags
+            + await db.Notes.CountAsync(n => n.UserId == userId)
+            + await db.Tabs.CountAsync(t => t.UserId == userId)
+            + await db.Tags.CountAsync(t => t.UserId == userId)
+            + await db.SharedLinks.CountAsync(s => s.UserId == userId)
+            + await db.RefreshTokens.CountAsync(r => r.UserId == userId)
+            + await db.PasswordResetTokens.CountAsync(p => p.UserId == userId)
+            + await db.UserPreferences.CountAsync(p => p.UserId == userId);
     }
 }
