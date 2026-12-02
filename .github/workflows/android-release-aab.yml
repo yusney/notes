@@ -141,17 +141,26 @@ jobs:
           READELF="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           LIBS="$RUNNER_TEMP/aab-libs"
           rm -rf "$LIBS" && mkdir -p "$LIBS"
+          set -euo pipefail
+          [ -x "$READELF" ] || { echo "::error::llvm-readelf not found at $READELF"; exit 1; }
           unzip -q "$AAB" 'base/lib/*' -d "$LIBS"
+          mapfile -t SOS < <(find "$LIBS" -name '*.so')
+          [ "${#SOS[@]}" -gt 0 ] || { echo "::error::No native libraries found in the AAB"; exit 1; }
           status=0
-          for so in $(find "$LIBS" -name '*.so'); do
-            for align in $("$READELF" -lW "$so" | awk '$1 == "LOAD" { print $NF }'); do
+          for so in "${SOS[@]}"; do
+            # A plain assignment propagates readelf's exit status, so set -e aborts on failure;
+            # no LOAD segments is an error too.
+            headers=$("$READELF" -lW "$so")
+            mapfile -t ALIGNS < <(awk '$1 == "LOAD" { print $NF }' <<< "$headers")
+            [ "${#ALIGNS[@]}" -gt 0 ] || { echo "::error::No LOAD segments read from ${so#"$LIBS"/}"; exit 1; }
+            for align in "${ALIGNS[@]}"; do
               if [ $((align)) -lt $((0x4000)) ]; then
                 echo "::error::${so#"$LIBS"/} has a LOAD segment aligned to $align (needs >= 0x4000)"
                 status=1
               fi
             done
           done
-          [ "$status" -eq 0 ] && echo "All native libraries are 16 KB aligned."
+          [ "$status" -eq 0 ] && echo "Checked ${#SOS[@]} native libraries: all 16 KB aligned."
           exit "$status"
 
       - name: Upload AAB as workflow artifact
