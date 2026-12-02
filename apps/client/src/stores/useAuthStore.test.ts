@@ -519,6 +519,23 @@ describe("useAuthStore", () => {
       expect(useAuthStore.getState().accessToken).toBe("access-token-xyz");
     });
 
+    it("deleteAccount shows the concurrency conflict error in Spanish", async () => {
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 400,
+        json: async () => ({
+          errors: ["Account deletion conflicted with another change. Try again."],
+        }),
+      });
+      await mockKeychain();
+      act(() => useAuthStore.setState(signedIn));
+
+      await expect(useAuthStore.getState().deleteAccount("pw")).rejects.toThrow(
+        "No se pudo eliminar la cuenta porque cambió al mismo tiempo. Intentá de nuevo.",
+      );
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    });
+
     it("deleteAccount on 401 refreshes the token and resends DELETE with the new bearer", async () => {
       const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
         if (String(url).endsWith("/api/auth/refresh")) {

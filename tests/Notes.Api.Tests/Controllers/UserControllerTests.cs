@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Notes.Application.Common.Interfaces;
@@ -381,6 +382,39 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
 
     private static HttpRequestMessage BuildDeleteAccountRequest(object body) =>
         new(HttpMethod.Delete, "/api/user") { Content = JsonContent.Create(body) };
+
+    [Fact]
+    public async Task AuthenticatedRequest_WhenUserLookupFails_Returns500NotUnauthorized()
+    {
+        // A transient database error while checking that the token's user still exists
+        // must not look like an invalid session (401 makes clients sign the user out).
+        var (registered, _) = await RegisterAsync("Lookup Failure User");
+        var token = registered.DefaultRequestHeaders.Authorization!.Parameter!;
+
+        using var failingFactory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+                services.AddScoped<IUserRepository>(sp => new ExistsThrowingUserRepository(
+                    ActivatorUtilities.CreateInstance<Notes.Infrastructure.Persistence.Repositories.UserRepository>(sp)))));
+        var client = failingFactory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var response = await client.GetAsync("/api/user/profile");
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    private sealed class ExistsThrowingUserRepository(IUserRepository inner) : IUserRepository
+    {
+        public Task<bool> ExistsAsync(Guid id, CancellationToken ct = default)
+            => throw new InvalidOperationException("Simulated database failure.");
+        public Task<User?> GetByIdAsync(Guid id, CancellationToken ct = default) => inner.GetByIdAsync(id, ct);
+        public Task<User?> GetByEmailAsync(string email, CancellationToken ct = default) => inner.GetByEmailAsync(email, ct);
+        public Task<User?> GetByProviderAsync(AuthProvider provider, string providerId, CancellationToken ct = default)
+            => inner.GetByProviderAsync(provider, providerId, ct);
+        public Task AddAsync(User user, CancellationToken ct = default) => inner.AddAsync(user, ct);
+        public Task UpdateAsync(User user, CancellationToken ct = default) => inner.UpdateAsync(user, ct);
+        public Task DeleteWithAllDataAsync(Guid userId, CancellationToken ct = default) => inner.DeleteWithAllDataAsync(userId, ct);
+    }
 
     private async Task<(HttpClient Client, string Email)> RegisterAsync(string displayName)
     {

@@ -96,6 +96,8 @@ const authApiClient = createApiClient({ getBaseUrl: getApiBaseUrl });
 // The API answers in English; the UI is Spanish.
 const DELETE_ACCOUNT_ERRORS: Record<string, string> = {
   "Invalid password.": "La contraseña no es correcta.",
+  "Account deletion conflicted with another change. Try again.":
+    "No se pudo eliminar la cuenta porque cambió al mismo tiempo. Intentá de nuevo.",
 };
 
 export const useAuthStore = create<AuthState>((set, get) => ({
