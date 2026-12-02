@@ -550,30 +550,37 @@ describe("useAuthStore", () => {
       expect(useAuthStore.getState().isAuthenticated).toBe(false);
     });
 
-    it("deleteAccount on 401 with a failed refresh rejects without resending DELETE", async () => {
-      const fetchMock = vi.fn().mockImplementation((url: string) =>
-        Promise.resolve(
-          String(url).endsWith("/api/auth/refresh")
-            ? { ok: false, status: 401, json: async () => ({}) }
-            : { ok: false, status: 401, json: async () => ({}) },
-        ),
+    it("deleteAccount on 401 with a failed refresh resolves 'signed-out' with the session cleared and no DELETE retry (S8)", async () => {
+      const fetchMock = vi.fn().mockImplementation(() =>
+        Promise.resolve({ ok: false, status: 401, json: async () => ({}) }),
       );
       global.fetch = fetchMock;
       await mockKeychain();
       act(() => useAuthStore.setState(signedIn));
 
-      let caught: unknown;
+      let result: unknown;
       await act(async () => {
-        try {
-          await useAuthStore.getState().deleteAccount("secret-pass");
-        } catch (err) {
-          caught = err;
-        }
+        result = await useAuthStore.getState().deleteAccount("secret-pass");
       });
 
-      expect(caught).toBeInstanceOf(Error);
+      expect(result).toBe("signed-out");
       const deleteCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/api/user"));
       expect(deleteCalls).toHaveLength(1);
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+      expect(useAuthStore.getState().accessToken).toBeNull();
+    });
+
+    it("deleteAccount resolves 'deleted' after a successful DELETE", async () => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 204, json: async () => null });
+      await mockKeychain();
+      act(() => useAuthStore.setState(signedIn));
+
+      let result: unknown;
+      await act(async () => {
+        result = await useAuthStore.getState().deleteAccount();
+      });
+
+      expect(result).toBe("deleted");
     });
   });
 

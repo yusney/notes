@@ -10,10 +10,10 @@ vi.mock("react-router-dom", async () => {
   return { ...actual, useNavigate: () => navigateMock };
 });
 
-function renderDialog(isLocalAccount: boolean, onClose = vi.fn()) {
+function renderDialog(requiresPassword: boolean, onClose = vi.fn()) {
   render(
     <MemoryRouter>
-      <DeleteAccountDialog open onClose={onClose} isLocalAccount={isLocalAccount} />
+      <DeleteAccountDialog open onClose={onClose} requiresPassword={requiresPassword} />
     </MemoryRouter>
   );
   return { onClose };
@@ -98,6 +98,17 @@ describe("DeleteAccountDialog", () => {
     expect(useAuthStore.getState().accessToken).toBe("tok");
     expect(navigateMock).not.toHaveBeenCalled();
     expect(confirmButton()).toBeEnabled();
+  });
+
+  it("expired session (401 + failed refresh): shows no delete error and navigates to /login (S8)", async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 401, json: async () => ({}) });
+    renderDialog(false);
+
+    fireEvent.click(confirmButton());
+
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith("/login", { replace: true }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
 
   it("success: clears the session without calling /api/auth/logout and navigates to /login", async () => {

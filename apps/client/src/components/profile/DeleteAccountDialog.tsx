@@ -7,8 +7,8 @@ import { useAuthStore } from "../../stores/useAuthStore";
 interface DeleteAccountDialogProps {
   open: boolean;
   onClose: () => void;
-  /** Local (email + password) accounts must re-enter their password; OAuth accounts only confirm. */
-  isLocalAccount: boolean;
+  /** Accounts with a password must re-enter it (the server requires it); accounts without one only confirm. */
+  requiresPassword: boolean;
 }
 
 /**
@@ -16,8 +16,10 @@ interface DeleteAccountDialogProps {
  * deletion (`DELETE /api/user`). On success the session is cleared locally
  * (the server already revoked it) and the user lands on the login screen.
  * API errors (e.g. wrong password) are shown inline and keep the session.
+ * If the session expired during the call (refresh failed, already logged
+ * out), no error is shown: the user is sent to the login screen as well.
  */
-export function DeleteAccountDialog({ open, onClose, isLocalAccount }: DeleteAccountDialogProps) {
+export function DeleteAccountDialog({ open, onClose, requiresPassword }: DeleteAccountDialogProps) {
   const deleteAccount = useAuthStore((s) => s.deleteAccount);
   const navigate = useNavigate();
   const [password, setPassword] = useState("");
@@ -34,11 +36,12 @@ export function DeleteAccountDialog({ open, onClose, isLocalAccount }: DeleteAcc
   }
 
   async function handleConfirm() {
-    if (isDeleting || (isLocalAccount && password === "")) return;
+    if (isDeleting || (requiresPassword && password === "")) return;
     setIsDeleting(true);
     setError(null);
     try {
-      await deleteAccount(isLocalAccount ? password : undefined);
+      // Both outcomes ("deleted", "signed-out") end with no session.
+      await deleteAccount(requiresPassword ? password : undefined);
       navigate("/login", { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo eliminar la cuenta");
@@ -46,7 +49,7 @@ export function DeleteAccountDialog({ open, onClose, isLocalAccount }: DeleteAcc
     }
   }
 
-  const canConfirm = !isDeleting && (!isLocalAccount || password !== "");
+  const canConfirm = !isDeleting && (!requiresPassword || password !== "");
 
   return (
     <Modal open={open} onClose={handleClose} title="Eliminar cuenta" closeOnEscape={!isDeleting}>
@@ -56,7 +59,7 @@ export function DeleteAccountDialog({ open, onClose, isLocalAccount }: DeleteAcc
       </p>
       <p className="text-xs text-text-secondary">Esta acción no se puede deshacer.</p>
 
-      {isLocalAccount && (
+      {requiresPassword && (
         <div>
           <label htmlFor="delete-account-password" className="block text-xs text-text-secondary mb-1">
             Contraseña actual para confirmar

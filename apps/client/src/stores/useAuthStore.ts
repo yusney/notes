@@ -53,6 +53,15 @@ async function fetchProfile(accessToken: string): Promise<User | null> {
 
 // ─── Store interface ──────────────────────────────────────────────────────────
 
+/**
+ * Outcome of `deleteAccount`:
+ * - `"deleted"`: the server deleted the account and the local session was cleared.
+ * - `"signed-out"`: the session expired (401 and the refresh failed), so
+ *   `refreshAccessToken` already logged out; nothing was deleted and the user
+ *   must sign in again.
+ */
+export type DeleteAccountResult = "deleted" | "signed-out";
+
 interface AuthState {
   user: User | null;
   accessToken: string | null;
@@ -72,8 +81,10 @@ interface AuthState {
    * Permanently deletes the current account (`DELETE /api/user`). Local
    * accounts must pass their current password; OAuth accounts pass none.
    * On success the session is cleared locally (the server already revoked it).
+   * Resolves `"signed-out"` instead of rejecting when the session expired
+   * during the call; rejects only with a delete error the user can act on.
    */
-  deleteAccount: (password?: string) => Promise<void>;
+  deleteAccount: (password?: string) => Promise<DeleteAccountResult>;
   refreshAccessToken: () => Promise<void>;
   clearError: () => void;
 }
@@ -293,7 +304,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   // Raw fetch (like logout) because apiClient.delete() sends no body.
   // Mirrors apiClient's single refresh-and-retry on 401.
-  deleteAccount: async (password?: string) => {
+  deleteAccount: async (password?: string): Promise<DeleteAccountResult> => {
     const send = () => {
       const { accessToken } = get();
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -309,7 +320,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     let res = await send();
     if (res.status === 401) {
       await get().refreshAccessToken();
-      if (get().isAuthenticated) res = await send();
+      // A failed refresh already logged out (session cleared): this is an
+      // expired session, not a delete error.
+      if (!get().isAuthenticated) return "signed-out";
+      res = await send();
     }
     if (!res.ok) {
       let message = "No se pudo eliminar la cuenta";
@@ -323,6 +337,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       throw new ApiClientError(message, res.status);
     }
     await get().clearSession();
+    return "deleted";
   },
 
   // Called by the API client interceptor on 401.

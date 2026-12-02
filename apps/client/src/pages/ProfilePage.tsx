@@ -11,6 +11,8 @@ interface UserProfile {
   name: string;
   email: string;
   provider: string;
+  /** True when the account has a password (local, or OAuth after a password reset). Older APIs omit it. */
+  hasPassword?: boolean;
 }
 
 interface ProfileState {
@@ -106,10 +108,12 @@ export function ProfilePage() {
     }
   };
 
-  // The API serializes the provider enum as "Local"/"Google"/"GitHub";
-  // compare case-insensitively.
-  const isLocalAccount = profile?.provider?.toLowerCase() === "local";
-  const isOAuth = profile && !isLocalAccount;
+  // The server requires the current password (delete account, change
+  // password) exactly when the account has one, which includes OAuth users
+  // who set a password via reset. Older APIs don't send `hasPassword`: fall
+  // back to the provider, serialized as "Local"/"Google"/"GitHub" (compare
+  // case-insensitively).
+  const hasPassword = profile?.hasPassword ?? profile?.provider?.toLowerCase() === "local";
 
   // PR3 — mobile wrapper. On mobile we mount the entire content inside
   // <MobileShell> so the user gets the AppBar (with back chevron) +
@@ -169,7 +173,7 @@ export function ProfilePage() {
           </section>
         )}
 
-        {!isOAuth && (
+        {(!profile || hasPassword) && (
           <section className="space-y-4">
             <h2 className="text-base font-medium text-text-primary">Cambiar contraseña</h2>
             <form onSubmit={handleChangePassword} className="space-y-3">
@@ -223,7 +227,7 @@ export function ProfilePage() {
             <DeleteAccountDialog
               open={isDeleteOpen}
               onClose={() => setIsDeleteOpen(false)}
-              isLocalAccount={isLocalAccount}
+              requiresPassword={hasPassword}
             />
           </section>
         )}

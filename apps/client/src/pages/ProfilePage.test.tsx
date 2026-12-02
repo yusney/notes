@@ -310,3 +310,48 @@ describe("ProfilePage — delete account section (S2)", () => {
     expect(screen.queryByLabelText(/contraseña actual para confirmar/i)).not.toBeInTheDocument();
   });
 });
+
+describe("ProfilePage — delete dialog password (S6)", () => {
+  beforeEach(() => mockMatchMedia(false));
+
+  async function openDeleteDialog(profile: Record<string, unknown>) {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      ...profile,
+    });
+    renderProfilePage();
+    fireEvent.click(await screen.findByRole("button", { name: /eliminar mi cuenta/i }));
+    await screen.findByRole("dialog");
+  }
+
+  it("asks for the password when a Google account has a password (hasPassword: true)", async () => {
+    await openDeleteDialog({ provider: "Google", hasPassword: true });
+    expect(screen.getByLabelText(/contraseña actual para confirmar/i)).toBeInTheDocument();
+  });
+
+  it("does not ask for the password when the account has none (hasPassword: false)", async () => {
+    await openDeleteDialog({ provider: "Local", hasPassword: false });
+    expect(screen.queryByLabelText(/contraseña actual para confirmar/i)).not.toBeInTheDocument();
+  });
+
+  it("falls back to the provider when the API omits hasPassword (local asks, OAuth does not)", async () => {
+    await openDeleteDialog({ provider: "Local" });
+    expect(screen.getByLabelText(/contraseña actual para confirmar/i)).toBeInTheDocument();
+    cleanup();
+
+    await openDeleteDialog({ provider: "GitHub" });
+    expect(screen.queryByLabelText(/contraseña actual para confirmar/i)).not.toBeInTheDocument();
+  });
+
+  it("shows the change password form for an OAuth account that has a password", async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      provider: "Google",
+      hasPassword: true,
+    });
+    renderProfilePage();
+    expect(await screen.findByRole("heading", { name: /cambiar contraseña/i })).toBeInTheDocument();
+  });
+});
