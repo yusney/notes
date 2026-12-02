@@ -6,6 +6,9 @@ namespace Notes.Application.Common.Interfaces;
 public interface IUserRepository
 {
     Task<User?> GetByIdAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>Whether the user exists in the store (untracked; ignores pending changes).</summary>
+    Task<bool> ExistsAsync(Guid id, CancellationToken ct = default);
     Task<User?> GetByEmailAsync(string email, CancellationToken ct = default);
     Task<User?> GetByProviderAsync(AuthProvider provider, string providerId, CancellationToken ct = default);
     Task AddAsync(User user, CancellationToken ct = default);

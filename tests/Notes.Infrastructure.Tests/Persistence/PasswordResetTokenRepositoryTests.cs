@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Notes.Application.Common.Interfaces;
 using Notes.Domain.Entities;
+using Notes.Domain.ValueObjects;
 using Notes.Infrastructure.Persistence.Repositories;
 
 namespace Notes.Infrastructure.Tests.Persistence;
@@ -15,6 +16,16 @@ public sealed class PasswordResetTokenRepositoryTests
 
     public PasswordResetTokenRepositoryTests(PostgresFixture fixture) => _fixture = fixture;
 
+    /// <summary>Reset tokens have an FK to Users, so every token needs an existing owner.</summary>
+    private async Task<Guid> SeedUserAsync()
+    {
+        await using var db = _fixture.CreateDbContext();
+        var userId = Guid.NewGuid();
+        db.Users.Add(User.CreateLocal(userId, new Email($"reset-{userId:N}@example.com"), "Reset", "$2b$12$fakehash"));
+        await db.SaveChangesAsync();
+        return userId;
+    }
+
     // ── AddAsync + GetByHashAsync ────────────────────────────────────────────
 
     [Fact]
@@ -23,7 +34,7 @@ public sealed class PasswordResetTokenRepositoryTests
         await using var db = _fixture.CreateDbContext();
         var repo = new PasswordResetTokenRepository(db);
 
-        var userId = Guid.NewGuid();
+        var userId = await SeedUserAsync();
         var (token, _) = PasswordResetToken.Create(userId);
 
         await repo.AddAsync(token);
@@ -53,7 +64,7 @@ public sealed class PasswordResetTokenRepositoryTests
     public async Task DeleteAsync_RemovesTokenFromDatabase()
     {
         // Arrange: insert
-        var userId = Guid.NewGuid();
+        var userId = await SeedUserAsync();
         PasswordResetToken token;
         await using (var writeDb = _fixture.CreateDbContext())
         {
@@ -89,7 +100,7 @@ public sealed class PasswordResetTokenRepositoryTests
         var repo = new PasswordResetTokenRepository(db);
 
         // Create a fresh (valid) token
-        var userId = Guid.NewGuid();
+        var userId = await SeedUserAsync();
         var (freshToken, _) = PasswordResetToken.Create(userId);
         await repo.AddAsync(freshToken);
 
@@ -114,7 +125,7 @@ public sealed class PasswordResetTokenRepositoryTests
         await using var db = _fixture.CreateDbContext();
         var repo = new PasswordResetTokenRepository(db);
 
-        var (token, _) = PasswordResetToken.Create(Guid.NewGuid());
+        var (token, _) = PasswordResetToken.Create(await SeedUserAsync());
         await repo.AddAsync(token);
         await db.SaveChangesAsync();
 

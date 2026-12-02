@@ -62,6 +62,26 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
             ValidateLifetime = true,
             ClockSkew = TimeSpan.Zero
         };
+
+        // A signed, unexpired token is not enough: its user must still exist. Otherwise a
+        // stale access token (e.g. on another device) could keep creating data for up to its
+        // lifetime after the account was deleted.
+        var existingOnTokenValidated = options.Events?.OnTokenValidated;
+        options.Events ??= new JwtBearerEvents();
+        options.Events.OnTokenValidated = async context =>
+        {
+            if (existingOnTokenValidated is not null)
+                await existingOnTokenValidated(context);
+            if (context.Result is not null)
+                return;
+
+            var sub = context.Principal?.FindFirst("sub")?.Value;
+            var users = context.HttpContext.RequestServices
+                .GetRequiredService<Notes.Application.Common.Interfaces.IUserRepository>();
+            if (!Guid.TryParse(sub, out var userId)
+                || !await users.ExistsAsync(userId, context.HttpContext.RequestAborted))
+                context.Fail("The user of this token no longer exists.");
+        };
     });
 
 builder.Services.AddAuthorization();

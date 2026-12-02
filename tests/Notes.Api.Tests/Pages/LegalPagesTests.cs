@@ -54,4 +54,34 @@ public class LegalPagesTests : IClassFixture<NotesApiFactory>
         html.Should().Contain("Solicitar la eliminación por correo");
         html.Should().Contain(ContactEmail);
     }
+
+    [Theory]
+    [InlineData("/privacy")]
+    [InlineData("/account-deletion")]
+    public async Task LegalPages_UseMinimalSpanishLayoutWithoutSharePageParts(string path)
+    {
+        var html = await _factory.CreateClient().GetStringAsync(path);
+
+        html.Should().Contain("<html lang=\"es\">");
+        html.Should().NotContain("highlight");
+        html.Should().NotContain("hljs");
+        html.Should().NotContain("copy-btn");
+        html.Should().NotContain("og:type");
+        html.Should().NotContain("Created with");
+        html.Should().NotContain("href=\"#\"");
+    }
+
+    [Fact]
+    public async Task SharePageLayout_StillHasShareScriptsAndFooter()
+    {
+        // The share pages keep the original _Layout unchanged.
+        var response = await _factory.CreateClient().GetAsync("/S/NotFound");
+        var html = await response.Content.ReadAsStringAsync();
+
+        html.Should().Contain("<html lang=\"en\">");
+        html.Should().Contain("highlight.min.js");
+        html.Should().Contain("<meta property=\"og:type\" content=\"article\" />");
+        html.Should().Contain("Created with <a href=\"#\">Notes</a>");
+        html.Should().Contain("copy-btn");
+    }
 }

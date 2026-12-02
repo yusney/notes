@@ -1,14 +1,14 @@
 @page "/privacy"
 @model Notes.Api.Pages.PrivacyModel
 @{
-    Layout = "_Layout";
+    Layout = "_LegalLayout";
     ViewData["Title"] = "Política de privacidad";
 }
 
-<article lang="es">
+<article>
     <header>
         <h1>Política de privacidad</h1>
-        <div class="meta"><span>Última actualización: 1 de diciembre de 2026</span></div>
+        <div class="meta"><span>Última actualización: 2 de diciembre de 2026</span></div>
     </header>
 
     <div class="note-content">
@@ -40,7 +40,7 @@
             <li><strong>Google y GitHub:</strong> solo si eliges iniciar sesión con ellos; reciben la solicitud de inicio de sesión y nos devuelven tu correo, nombre e identificador.</li>
             <li><strong>Proveedor de alojamiento:</strong> los servidores donde se ejecuta el servicio y se almacena la base de datos.</li>
             <li><strong>Cloudflare:</strong> actúa como proxy y red de distribución de contenido (CDN) delante del servicio, por lo que procesa el tráfico y las direcciones IP.</li>
-            <li><strong>Páginas públicas:</strong> estas páginas cargan fuentes desde Google Fonts y scripts desde cdnjs (Cloudflare).</li>
+            <li><strong>Páginas públicas:</strong> las páginas de notas compartidas cargan fuentes desde Google Fonts y scripts desde cdnjs (Cloudflare); las páginas de privacidad y de eliminación de la cuenta solo cargan fuentes desde Google Fonts.</li>
         </ul>
         <p>Los datos se transmiten siempre cifrados mediante HTTPS.</p>
 

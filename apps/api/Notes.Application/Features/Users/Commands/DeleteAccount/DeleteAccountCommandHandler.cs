@@ -6,6 +6,8 @@ namespace Notes.Application.Features.Users.Commands.DeleteAccount;
 
 public class DeleteAccountCommandHandler : IRequestHandler<DeleteAccountCommand, Result>
 {
+    public const string ConflictError = "Account deletion conflicted with another change. Try again.";
+
     private readonly IUserRepository _userRepository;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IUnitOfWork _unitOfWork;
@@ -36,8 +38,14 @@ public class DeleteAccountCommandHandler : IRequestHandler<DeleteAccountCommand,
         }
 
         await _userRepository.DeleteWithAllDataAsync(request.UserId, cancellationToken);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        if (await _unitOfWork.TrySaveChangesAsync(cancellationToken))
+            return Result.Ok();
 
-        return Result.Ok();
+        // Concurrency conflict: nothing was committed. A simultaneous DELETE /api/user that
+        // removed the account first is a success for this request too; any other conflict
+        // (e.g. a note deleted meanwhile) left the account in place.
+        return await _userRepository.ExistsAsync(request.UserId, cancellationToken)
+            ? Result.Fail(ConflictError)
+            : Result.Ok();
     }
 }

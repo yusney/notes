@@ -38,6 +38,52 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
     }
 
     [Fact]
+    public async Task GetProfile_LocalUser_HasPasswordTrue()
+    {
+        var client = await AuthenticatedClientAsync("Local User");
+
+        var body = await client.GetFromJsonAsync<JsonElement>("/api/user/profile");
+
+        body.GetProperty("hasPassword").GetBoolean().Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetProfile_OAuthUser_HasPasswordReflectsWhetherAPasswordWasSet(bool setPasswordViaReset)
+    {
+        var client = await OAuthClientAsync(setPasswordViaReset);
+
+        var body = await client.GetFromJsonAsync<JsonElement>("/api/user/profile");
+
+        body.GetProperty("provider").GetString().Should().Be("Google");
+        body.GetProperty("hasPassword").GetBoolean().Should().Be(setPasswordViaReset);
+    }
+
+    [Fact]
+    public async Task UpdateProfile_ReturnsHasPassword()
+    {
+        var client = await AuthenticatedClientAsync("Before");
+
+        var response = await client.PutAsJsonAsync("/api/user/profile", new { displayName = "After" });
+
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("hasPassword").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task DeleteAccount_OAuthUserWithPasswordFromReset_RequiresPassword()
+    {
+        var client = await OAuthClientAsync(setPasswordViaReset: true);
+
+        var withoutPassword = await client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/user"));
+        withoutPassword.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var withPassword = await client.SendAsync(BuildDeleteAccountRequest(new { password = "SecurePass1!" }));
+        withPassword.StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
     public async Task GetProfile_Unauthenticated_Returns401()
     {
         var response = await _factory.CreateClient().GetAsync("/api/user/profile");
@@ -281,17 +327,47 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
     }
 
     [Fact]
-    public async Task DeleteAccount_RetryAfterSuccess_Returns204()
+    public async Task DeleteAccount_RetryAfterSuccess_Returns401()
     {
-        // The first 204 can be lost on a flaky network; the retry with the
-        // same token must converge instead of failing with "User not found."
+        // The first 204 can be lost on a flaky network. The retry carries a token
+        // whose user no longer exists, so JWT validation rejects it with 401; the
+        // client then fails to refresh and lands on the login screen.
         var (client, _) = await RegisterAsync("Retry Victim");
 
         (await client.SendAsync(BuildDeleteAccountRequest(new { password = "SecurePass1!" })))
             .StatusCode.Should().Be(HttpStatusCode.NoContent);
         var retry = await client.SendAsync(BuildDeleteAccountRequest(new { password = "SecurePass1!" }));
 
-        retry.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        retry.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task DeletedUser_StaleAccessToken_IsRejectedWith401AndCreatesNoData()
+    {
+        // Another device keeps a still-valid access token after the account is deleted.
+        var (client, _) = await RegisterAsync("Stale Token Victim");
+        var userId = await GetUserIdAsync(client);
+        (await client.SendAsync(BuildDeleteAccountRequest(new { password = "SecurePass1!" })))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var list = await client.GetAsync("/api/tags");
+        var create = await client.PostAsJsonAsync("/api/tags", new { name = "orphan" });
+
+        list.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        create.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        (await db.Tags.CountAsync(t => t.UserId == userId)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ExistingUser_ValidAccessToken_StillAuthenticates()
+    {
+        var (client, _) = await RegisterAsync("Still Here");
+
+        var response = await client.GetAsync("/api/tags");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -361,6 +437,28 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
         + await db.UserPreferences.CountAsync(p => p.UserId == userId);
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private async Task<HttpClient> OAuthClientAsync(bool setPasswordViaReset)
+    {
+        var userId = Guid.NewGuid();
+        var email = $"google_{userId:N}@example.com";
+        string accessToken;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var user = User.CreateOAuth(userId, new Email(email), "Google User", AuthProvider.Google, $"g-{userId:N}");
+            if (setPasswordViaReset)
+                user.UpdatePassword(scope.ServiceProvider.GetRequiredService<IPasswordHasher>().Hash("SecurePass1!"));
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.Users.Add(user);
+            await db.SaveChangesAsync();
+            accessToken = scope.ServiceProvider.GetRequiredService<IJwtService>()
+                .GenerateTokenPair(userId, email).AccessToken;
+        }
+
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        return client;
+    }
 
     private async Task<HttpClient> AuthenticatedClientAsync(string displayName = "Test User")
     {

@@ -13,6 +13,11 @@ public class DeleteAccountCommandHandlerTests
     private readonly IPasswordHasher _hasher = Substitute.For<IPasswordHasher>();
     private readonly IUnitOfWork _uow = Substitute.For<IUnitOfWork>();
 
+    public DeleteAccountCommandHandlerTests()
+    {
+        _uow.TrySaveChangesAsync(Arg.Any<CancellationToken>()).Returns(true);
+    }
+
     private DeleteAccountCommandHandler CreateHandler() => new(_userRepo, _hasher, _uow);
 
     private User GivenLocalUser(Guid userId)
@@ -34,7 +39,7 @@ public class DeleteAccountCommandHandlerTests
 
         Assert.True(result.IsSuccess);
         await _userRepo.Received(1).DeleteWithAllDataAsync(userId, Arg.Any<CancellationToken>());
-        await _uow.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _uow.Received(1).TrySaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -50,7 +55,7 @@ public class DeleteAccountCommandHandlerTests
         Assert.False(result.IsSuccess);
         Assert.Contains("Invalid password.", result.Errors);
         await _userRepo.DidNotReceiveWithAnyArgs().DeleteWithAllDataAsync(default, default);
-        await _uow.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+        await _uow.DidNotReceiveWithAnyArgs().TrySaveChangesAsync(default);
     }
 
     [Theory]
@@ -68,7 +73,7 @@ public class DeleteAccountCommandHandlerTests
         Assert.False(result.IsSuccess);
         _hasher.DidNotReceiveWithAnyArgs().Verify(default!, default!);
         await _userRepo.DidNotReceiveWithAnyArgs().DeleteWithAllDataAsync(default, default);
-        await _uow.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+        await _uow.DidNotReceiveWithAnyArgs().TrySaveChangesAsync(default);
     }
 
     [Fact]
@@ -83,7 +88,7 @@ public class DeleteAccountCommandHandlerTests
 
         Assert.True(result.IsSuccess);
         await _userRepo.Received(1).DeleteWithAllDataAsync(userId, Arg.Any<CancellationToken>());
-        await _uow.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _uow.Received(1).TrySaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -98,6 +103,41 @@ public class DeleteAccountCommandHandlerTests
 
         Assert.True(result.IsSuccess);
         await _userRepo.DidNotReceiveWithAnyArgs().DeleteWithAllDataAsync(default, default);
-        await _uow.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+        await _uow.DidNotReceiveWithAnyArgs().TrySaveChangesAsync(default);
+    }
+
+    [Fact]
+    public async Task Handle_ConcurrentDeleteRemovedUserFirst_SucceedsIdempotently()
+    {
+        // Two simultaneous DELETE /api/user: the loser's save hits a concurrency conflict
+        // because the winner already removed the rows. The account is gone, so it is a success.
+        var userId = Guid.NewGuid();
+        GivenLocalUser(userId);
+        _hasher.Verify("SecurePass1!", "stored-hash").Returns(true);
+        _uow.TrySaveChangesAsync(Arg.Any<CancellationToken>()).Returns(false);
+        _userRepo.ExistsAsync(userId, Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await CreateHandler().Handle(
+            new DeleteAccountCommand(userId, "SecurePass1!"), CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+    }
+
+    [Fact]
+    public async Task Handle_ConcurrencyConflictButUserStillExists_Fails()
+    {
+        // A conflict caused by another change (e.g. one note deleted meanwhile) rolls the
+        // deletion back; the account still exists, so this must not report success.
+        var userId = Guid.NewGuid();
+        GivenLocalUser(userId);
+        _hasher.Verify("SecurePass1!", "stored-hash").Returns(true);
+        _uow.TrySaveChangesAsync(Arg.Any<CancellationToken>()).Returns(false);
+        _userRepo.ExistsAsync(userId, Arg.Any<CancellationToken>()).Returns(true);
+
+        var result = await CreateHandler().Handle(
+            new DeleteAccountCommand(userId, "SecurePass1!"), CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains(DeleteAccountCommandHandler.ConflictError, result.Errors);
     }
 }
