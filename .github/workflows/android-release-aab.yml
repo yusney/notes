@@ -58,8 +58,8 @@ jobs:
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes 2>/dev/null | "$SDKMANAGER" --licenses > /dev/null
-          "$SDKMANAGER" "ndk;26.1.10909125"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125" >> "$GITHUB_ENV"
+          "$SDKMANAGER" "ndk;28.2.13676358"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -132,6 +132,27 @@ jobs:
           jarsigner -verify "$AAB" | tee "$RUNNER_TEMP/verify.txt"
           grep -q "jar verified" "$RUNNER_TEMP/verify.txt"
           keytool -printcert -jarfile "$AAB" | grep -m1 "SHA256:"
+
+      - name: Verify 16 KB page alignment of native libraries
+        # Google Play requires 16 KB page support for apps targeting Android 15+.
+        # Every LOAD segment of every bundled .so must be aligned to 0x4000 or more.
+        run: |
+          AAB=apps/client/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
+          READELF="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          LIBS="$RUNNER_TEMP/aab-libs"
+          rm -rf "$LIBS" && mkdir -p "$LIBS"
+          unzip -q "$AAB" 'base/lib/*' -d "$LIBS"
+          status=0
+          for so in $(find "$LIBS" -name '*.so'); do
+            for align in $("$READELF" -lW "$so" | awk '$1 == "LOAD" { print $NF }'); do
+              if [ $((align)) -lt $((0x4000)) ]; then
+                echo "::error::${so#"$LIBS"/} has a LOAD segment aligned to $align (needs >= 0x4000)"
+                status=1
+              fi
+            done
+          done
+          [ "$status" -eq 0 ] && echo "All native libraries are 16 KB aligned."
+          exit "$status"
 
       - name: Upload AAB as workflow artifact
         uses: actions/upload-artifact@v4

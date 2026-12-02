@@ -29,7 +29,7 @@ notes/
 | Rust | stable (for client build) |
 | Docker & Docker Compose | 24+ |
 | PostgreSQL | 16 (via Docker) |
-| JDK 17+ + Android SDK API 34 + Android NDK r25c+ | (Android target only — see `apps/client/README.md#build-for-android`) |
+| JDK 17+ + Android SDK API 34 + Android NDK r28+ | (Android target only — see `apps/client/README.md#build-for-android`) |
 
 ## Quick Start (Local Development)
 
@@ -73,7 +73,7 @@ pnpm install
 pnpm tauri dev
 ```
 
-To run the same project against an Android emulator or device (Android 11+, minSdk 30; JDK 17 + Android SDK API 34 + NDK r25c+ required — see `apps/client/README.md#build-for-android`):
+To run the same project against an Android emulator or device (Android 11+, minSdk 30; JDK 17 + Android SDK API 34 + NDK r28+ required — see `apps/client/README.md#build-for-android`):
 
 ```bash
 cd apps/client

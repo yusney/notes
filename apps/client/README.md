@@ -27,7 +27,7 @@ Same Tauri v2 project builds the Android target (`minSdkVersion: 30`, `versionCo
 |------|---------|-------|
 | JDK | 17+ (`JAVA_HOME`) | Tauri v2 requires JDK 17. `brew install --cask temurin@17` on macOS; `sdkman` / `apt install openjdk-17-jdk` on Linux. |
 | Android SDK (`ANDROID_HOME`) | API 34 platform + build-tools 34.0.0+ | Install via Android Studio's SDK Manager or `sdkmanager` from the command-line tools. |
-| Android NDK (`NDK_HOME`) | r25c or later (26.x recommended) | Required for `aarch64-linux-android` Rust cross-compilation. Install via SDK Manager → SDK Tools → "NDK (Side by side)". |
+| Android NDK (`NDK_HOME`) | r28 or later (28.2 used in CI) — needed for 16 KB page alignment | Required for `aarch64-linux-android` Rust cross-compilation. Install via SDK Manager → SDK Tools → "NDK (Side by side)". |
 | Rustup target | `aarch64-linux-android`, `armv7-linux-androideabi`, `i686-linux-android`, `x86_64-linux-android` | Add with `rustup target add <target>`. Tauri picks the target matching the connected device / emulator. |
 | Rust crate cache | populated | `cargo fetch` after adding the targets above. |
 
