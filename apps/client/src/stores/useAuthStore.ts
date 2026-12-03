@@ -45,16 +45,31 @@ async function rawRefresh(refreshToken: string): Promise<AuthTokens | null> {
 // All callers now share one in-flight refresh: read token → refresh → persist.
 type RefreshOutcome =
   | { status: "no-token" }
+  | { status: "superseded" }
   | { status: "unavailable" }
   | { status: "rejected" }
   | { status: "refreshed"; tokens: AuthTokens };
 
 let refreshInFlight: Promise<RefreshOutcome> | null = null;
 
+// Bumped whenever a session ends (logout, account deletion) or a new one
+// starts (login, register, OAuth). A refresh that started under an older
+// generation must not persist its rotated token or touch the store: otherwise
+// a logout during the refresh would write the token back to disk (the user
+// is signed in again on next launch), and a login as another user would get
+// the previous user's access token.
+let sessionGeneration = 0;
+
+function startNewSessionGeneration(): void {
+  sessionGeneration += 1;
+  refreshInFlight = null;
+}
+
 function refreshSession(
   loadRefreshToken: () => Promise<string | null> = restoreToken,
 ): Promise<RefreshOutcome> {
   refreshInFlight ??= (async (): Promise<RefreshOutcome> => {
+    const generation = sessionGeneration;
     let refreshToken: string | null;
     try {
       refreshToken = await loadRefreshToken();
@@ -66,6 +81,7 @@ function refreshSession(
     if (!refreshToken) return { status: "no-token" };
 
     const tokens = await rawRefresh(refreshToken);
+    if (generation !== sessionGeneration) return { status: "superseded" };
     if (!tokens?.accessToken) return { status: "rejected" };
 
     // Rotate refresh token if the server issued a new one
@@ -73,10 +89,12 @@ function refreshSession(
       await persistToken(tokens.refreshToken);
     }
     return { status: "refreshed", tokens };
-  })().finally(() => {
-    refreshInFlight = null;
-  });
-  return refreshInFlight;
+  })();
+  const flight = refreshInFlight;
+  flight.finally(() => {
+    if (refreshInFlight === flight) refreshInFlight = null;
+  }).catch(() => {});
+  return flight;
 }
 
 // ─── Raw profile fetch ────────────────────────────────────────────────────────
@@ -206,6 +224,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       const user = await fetchProfile(data.accessToken);
       if (!user) throw new Error("No se pudo obtener el perfil del usuario");
+      startNewSessionGeneration();
 
       // Token persistence is a wide viewport/mobile-only feature (Tauri stronghold
       // vault). On plain browser dev the invoke() throws — we swallow it so
@@ -245,6 +264,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       const user = await fetchProfile(data.accessToken);
       if (!user) throw new Error("No se pudo obtener el perfil del usuario");
+      startNewSessionGeneration();
 
       try {
         if (rememberMe && data.refreshToken) {
@@ -277,6 +297,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const user = await fetchProfile(accessToken);
       if (!user) throw new Error("No se pudo obtener el perfil del usuario");
+      startNewSessionGeneration();
 
       try {
         await persistToken(refreshToken);
@@ -327,6 +348,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   clearSession: async () => {
+    startNewSessionGeneration();
     await clearToken();
     set({
       user: null,
@@ -379,6 +401,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   // Uses raw fetch to avoid triggering another interceptor cycle.
   refreshAccessToken: async () => {
     const outcome = await refreshSession();
+    // The session this refresh belonged to has ended or been replaced.
+    if (outcome.status === "superseded") return;
     if (outcome.status !== "refreshed") {
       await get().logout();
       return;
