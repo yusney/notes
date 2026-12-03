@@ -39,6 +39,11 @@ tauri-plugin-stronghold = "2"
 # Same version tauri-plugin-stronghold already pulls in; needed to name
 # `Client` for the persisted vault client (see src/vault.rs).
 iota_stronghold = "=2.1.0"
+# Per-install vault key: random bytes, wiped from memory on drop.
+getrandom = "0.3"
+zeroize = "1"
+# OS secure store for the vault key (per-platform stores below).
+keyring-core = "1"
 tauri-plugin-opener = "2"
 tauri-plugin-deep-link = "2"
 serde = { version = "1", features = ["derive"] }
@@ -61,3 +66,18 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # crypto-heavy deps like `iota_stronghold` run at release speed.
 [profile.dev.package."*"]
 opt-level = 3
+
+# Native secure store holding the vault key, one per platform (same choice
+# as the `keyring` 4 crate). Android uses the Android Keystore through the
+# ndk-context that Tauri Mobile initializes.
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2"

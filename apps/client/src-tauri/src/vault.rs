@@ -5,8 +5,12 @@
 //! The `#[tauri::command]` wrappers in `lib.rs` resolve the `Stronghold`
 //! plugin state via `app.state::<Stronghold>()` and delegate here.
 
+use std::path::Path;
+
 use iota_stronghold::{Client, ClientError};
 use tauri_plugin_stronghold::stronghold::Stronghold;
+
+use crate::vault_key::VaultKey;
 
 /// Key used inside the Stronghold store for the refresh token.
 pub const VAULT_KEY_REFRESH_TOKEN: &[u8] = b"refresh_token";
@@ -68,6 +72,34 @@ pub fn vault_delete(sh: &Stronghold, key: &[u8]) -> Result<(), String> {
     sh.save().map_err(|e| e.to_string())
 }
 
+/// Opens the vault snapshot at `path` with `key`.
+///
+/// A snapshot that cannot be used with this key is discarded and replaced by
+/// an empty vault: when the key was just generated (the snapshot was
+/// encrypted with another key) or when the snapshot fails to open (wrong key,
+/// corrupt file). The only data in the vault is the refresh token, so the
+/// cost is one more sign-in.
+pub fn open_vault(path: &Path, key: &VaultKey) -> Result<Stronghold, String> {
+    if key.is_new {
+        discard_snapshot(path)?;
+    }
+    match Stronghold::new(path, key.bytes.to_vec()) {
+        Ok(sh) => Ok(sh),
+        Err(_) => {
+            discard_snapshot(path)?;
+            Stronghold::new(path, key.bytes.to_vec()).map_err(|e| format!("init stronghold: {e}"))
+        }
+    }
+}
+
+fn discard_snapshot(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("discard vault snapshot: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +128,63 @@ mod tests {
         // `Stronghold::new` errors if a snapshot already exists at the path.
         let _ = std::fs::remove_file(&tmp);
         tmp
+    }
+
+    fn key(byte: u8, is_new: bool) -> VaultKey {
+        VaultKey {
+            bytes: zeroize::Zeroizing::new(vec![byte; 32]),
+            is_new,
+        }
+    }
+
+    fn write_token(path: &std::path::Path, key_byte: u8, token: &str) {
+        let sh = Stronghold::new(path, vec![key_byte; 32]).expect("open vault");
+        vault_save(&sh, VAULT_KEY_REFRESH_TOKEN, token).expect("save");
+    }
+
+    #[test]
+    fn open_vault_reads_a_snapshot_written_with_the_same_key() {
+        let path = temp_snapshot_path();
+        write_token(&path, 7, "rt-kept");
+        let sh = open_vault(&path, &key(7, false)).expect("open");
+        let loaded = vault_load(&sh, VAULT_KEY_REFRESH_TOKEN).expect("load");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(loaded.as_deref(), Some(&b"rt-kept"[..]));
+    }
+
+    #[test]
+    fn open_vault_discards_a_snapshot_when_the_key_is_new() {
+        let path = temp_snapshot_path();
+        write_token(&path, 7, "rt-old");
+        let sh = open_vault(&path, &key(7, true)).expect("open");
+        assert!(vault_load(&sh, VAULT_KEY_REFRESH_TOKEN).expect("load").is_none());
+        vault_save(&sh, VAULT_KEY_REFRESH_TOKEN, "rt-new").expect("save");
+        let reopened = open_vault(&path, &key(7, false)).expect("reopen");
+        let loaded = vault_load(&reopened, VAULT_KEY_REFRESH_TOKEN).expect("load");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(loaded.as_deref(), Some(&b"rt-new"[..]));
+    }
+
+    #[test]
+    fn open_vault_replaces_a_snapshot_encrypted_with_another_key() {
+        let path = temp_snapshot_path();
+        write_token(&path, 0xA5, "rt-legacy");
+        let sh = open_vault(&path, &key(9, false)).expect("open with a different key");
+        assert!(vault_load(&sh, VAULT_KEY_REFRESH_TOKEN).expect("load").is_none());
+        vault_save(&sh, VAULT_KEY_REFRESH_TOKEN, "rt-new").expect("save");
+        let reopened = open_vault(&path, &key(9, false)).expect("reopen");
+        let loaded = vault_load(&reopened, VAULT_KEY_REFRESH_TOKEN).expect("load");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(loaded.as_deref(), Some(&b"rt-new"[..]));
+    }
+
+    #[test]
+    fn open_vault_replaces_a_corrupt_snapshot() {
+        let path = temp_snapshot_path();
+        std::fs::write(&path, b"not a stronghold snapshot").expect("write garbage");
+        let sh = open_vault(&path, &key(9, false)).expect("open");
+        assert!(vault_load(&sh, VAULT_KEY_REFRESH_TOKEN).expect("load").is_none());
+        let _ = std::fs::remove_file(&path);
     }
 
     fn fresh_stronghold() -> Stronghold {
