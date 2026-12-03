@@ -37,6 +37,48 @@ async function rawRefresh(refreshToken: string): Promise<AuthTokens | null> {
   }
 }
 
+// ─── Single-flight session refresh ───────────────────────────────────────────
+// Refresh tokens are single-use: every /api/auth/refresh rotates them. When
+// several requests hit 401 at once (or a 401 races the startup restore), each
+// one used to refresh on its own; the first rotated the token and the rest
+// presented an already-used token, were rejected and logged the user out.
+// All callers now share one in-flight refresh: read token → refresh → persist.
+type RefreshOutcome =
+  | { status: "no-token" }
+  | { status: "unavailable" }
+  | { status: "rejected" }
+  | { status: "refreshed"; tokens: AuthTokens };
+
+let refreshInFlight: Promise<RefreshOutcome> | null = null;
+
+function refreshSession(
+  loadRefreshToken: () => Promise<string | null> = restoreToken,
+): Promise<RefreshOutcome> {
+  refreshInFlight ??= (async (): Promise<RefreshOutcome> => {
+    let refreshToken: string | null;
+    try {
+      refreshToken = await loadRefreshToken();
+    } catch {
+      // invoke("load_token") throws when __TAURI_INTERNALS__ is undefined
+      // (plain browser dev, vitest jsdom). Treat as no stored session.
+      return { status: "unavailable" };
+    }
+    if (!refreshToken) return { status: "no-token" };
+
+    const tokens = await rawRefresh(refreshToken);
+    if (!tokens?.accessToken) return { status: "rejected" };
+
+    // Rotate refresh token if the server issued a new one
+    if (tokens.refreshToken && tokens.refreshToken !== refreshToken) {
+      await persistToken(tokens.refreshToken);
+    }
+    return { status: "refreshed", tokens };
+  })().finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
+}
+
 // ─── Raw profile fetch ────────────────────────────────────────────────────────
 async function fetchProfile(accessToken: string): Promise<User | null> {
   try {
@@ -112,40 +154,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   // REQ-PERF-01: parallelize loadRuntimeConfig + restoreToken via Promise.all
   // so the login route can paint before token resolution completes.
   initialize: async () => {
-    let refreshToken: string | null;
-    try {
-      // Parallel init: loadRuntimeConfig (HTTP) and restoreToken (IPC) are
-      // independent — kick them off together. rawRefresh + fetchProfile stay
-      // sequential because both depend on the resolved refresh token.
+    // Parallel init: loadRuntimeConfig (HTTP) and restoreToken (IPC) are
+    // independent — kick them off together. rawRefresh + fetchProfile stay
+    // sequential because both depend on the resolved refresh token (and on
+    // the runtime config for the API base URL).
+    const configReady = loadRuntimeConfig();
+    // If another caller's refresh is already in flight, our loader below is
+    // never invoked; keep a config failure from becoming an unhandled rejection.
+    configReady.catch(() => {});
+    const outcome = await refreshSession(async () => {
       const [, token] = await Promise.all([
-        loadRuntimeConfig(),
+        configReady,
         restoreToken().catch(() => null),
       ]);
-      refreshToken = token;
-    } catch {
-      // invoke("load_token") throws when __TAURI_INTERNALS__ is undefined
-      // (plain browser dev, vitest jsdom). Treat as no stored session.
-      refreshToken = null;
-    }
+      return token;
+    });
 
-    if (!refreshToken) {
-      set({ isInitialized: true });
-      return;
-    }
-
-    const tokens = await rawRefresh(refreshToken);
-
-    if (!tokens?.accessToken) {
+    if (outcome.status === "rejected") {
       // Stale token — clear it and show login
       await clearToken();
+    }
+    if (outcome.status !== "refreshed") {
       set({ isInitialized: true });
       return;
     }
-
-    // Rotate refresh token if the server issued a new one
-    if (tokens.refreshToken && tokens.refreshToken !== refreshToken) {
-      await persistToken(tokens.refreshToken);
-    }
+    const { tokens } = outcome;
 
     // Fetch user profile with the fresh access token
     const user = await fetchProfile(tokens.accessToken);
@@ -345,29 +378,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   // Called by the API client interceptor on 401.
   // Uses raw fetch to avoid triggering another interceptor cycle.
   refreshAccessToken: async () => {
-    let refreshToken: string | null;
-    try {
-      refreshToken = await restoreToken();
-    } catch {
+    const outcome = await refreshSession();
+    if (outcome.status !== "refreshed") {
       await get().logout();
       return;
     }
-    if (!refreshToken) {
-      await get().logout();
-      return;
-    }
-
-    const tokens = await rawRefresh(refreshToken);
-    if (!tokens?.accessToken) {
-      await get().logout();
-      return;
-    }
-
-    if (tokens.refreshToken && tokens.refreshToken !== refreshToken) {
-      await persistToken(tokens.refreshToken);
-    }
-
-    set({ accessToken: tokens.accessToken });
+    set({ accessToken: outcome.tokens.accessToken });
   },
 
   clearError: () => set({ error: null }),
