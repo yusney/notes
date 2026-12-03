@@ -85,7 +85,14 @@ pub fn open_vault(path: &Path, key: &VaultKey) -> Result<Stronghold, String> {
     }
     match Stronghold::new(path, key.bytes.to_vec()) {
         Ok(sh) => Ok(sh),
-        Err(_) => {
+        Err(e) => {
+            // Only replace a snapshot we could read: an I/O error (permissions,
+            // a file locked by another process) is not a reason to drop it.
+            if let Err(io) = std::fs::read(path) {
+                if io.kind() != std::io::ErrorKind::NotFound {
+                    return Err(format!("read vault snapshot: {io} ({e})"));
+                }
+            }
             discard_snapshot(path)?;
             Stronghold::new(path, key.bytes.to_vec()).map_err(|e| format!("init stronghold: {e}"))
         }
@@ -185,6 +192,22 @@ mod tests {
         let sh = open_vault(&path, &key(9, false)).expect("open");
         assert!(vault_load(&sh, VAULT_KEY_REFRESH_TOKEN).expect("load").is_none());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_vault_keeps_a_snapshot_it_cannot_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp_snapshot_path();
+        write_token(&path, 7, "rt-kept");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+        let result = open_vault(&path, &key(7, false));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod back");
+        assert!(result.is_err(), "an unreadable snapshot must not be replaced");
+        let sh = open_vault(&path, &key(7, false)).expect("open once readable");
+        let loaded = vault_load(&sh, VAULT_KEY_REFRESH_TOKEN).expect("load");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(loaded.as_deref(), Some(&b"rt-kept"[..]));
     }
 
     fn fresh_stronghold() -> Stronghold {

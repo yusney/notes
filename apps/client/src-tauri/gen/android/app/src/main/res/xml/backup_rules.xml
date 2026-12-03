@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 11 and lower. The session vault and the key that opens it never
+  leave the device: Keystore keys are not backed up, so a restored copy could
+  not be opened anyway, and the encrypted refresh token stays out of backups.
+-->
+<full-backup-content>
+    <exclude domain="root" path="stronghold.hold" />
+    <exclude domain="sharedpref" path="keyring-default.xml" />
+</full-backup-content>

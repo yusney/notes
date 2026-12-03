@@ -21,6 +21,13 @@ fn get_stronghold(app: &tauri::AppHandle) -> Result<&Stronghold, String> {
     if let Some(state) = app.try_state::<Stronghold>() {
         return Ok(state.inner());
     }
+    // IPC calls can arrive on several threads (Android). Serialize the first
+    // open so two calls cannot each generate and store a different key.
+    static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _init = INIT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(state) = app.try_state::<Stronghold>() {
+        return Ok(state.inner());
+    }
     let snapshot_path = app
         .path()
         .app_local_data_dir()

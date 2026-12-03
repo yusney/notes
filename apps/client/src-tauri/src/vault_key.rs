@@ -66,6 +66,26 @@ fn without_panic<T>(what: &str, f: impl FnOnce() -> Result<T, String>) -> Result
         .unwrap_or_else(|_| Err(format!("{what}: secure store panicked")))
 }
 
+// Only Android needs it at runtime; tests cover it on every platform.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+/// Opens a store with `open`. If it fails with an error `is_unrecoverable`
+/// accepts (its encryption key is gone, so nothing in it can be read), wipes
+/// it with `reset` and opens it once more. Any other error is returned as is.
+fn open_or_reset<T, E: std::fmt::Display>(
+    open: impl Fn() -> Result<T, E>,
+    is_unrecoverable: impl Fn(&E) -> bool,
+    reset: impl FnOnce() -> Result<(), E>,
+) -> Result<T, String> {
+    match open() {
+        Ok(store) => Ok(store),
+        Err(e) if is_unrecoverable(&e) => {
+            reset().map_err(|e| format!("reset secure store: {e}"))?;
+            open().map_err(|e| e.to_string())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 static DEFAULT_STORE_READY: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
 /// Registers the platform store as keyring-core's default store. A failure is
@@ -75,24 +95,50 @@ fn ensure_default_store() -> Result<(), String> {
     if DEFAULT_STORE_READY.get().is_some() {
         return Ok(());
     }
-    #[cfg(target_os = "android")]
-    let store = android_native_keyring_store::Store::new;
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    let store = apple_native_keyring_store::keychain::Store::new;
-    #[cfg(target_os = "windows")]
-    let store = windows_native_keyring_store::Store::new;
-    #[cfg(all(
-        unix,
-        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-    ))]
-    let store = zbus_secret_service_keyring_store::Store::new;
-
-    let store = without_panic("open OS secure store", || {
-        store().map_err(|e| format!("open OS secure store: {e}"))
-    })?;
+    let store = without_panic("open OS secure store", open_platform_store)?;
     keyring_core::set_default_store(store);
     let _ = DEFAULT_STORE_READY.set(());
     Ok(())
+}
+
+type PlatformStore = std::sync::Arc<keyring_core::CredentialStore>;
+
+/// Android Keystore keys are never backed up or transferred, so a restored
+/// store file can outlive its key (`BadStoreFormat`). Nothing in it can be
+/// read again: wipe it and start a new one (the user signs in once more).
+#[cfg(target_os = "android")]
+fn open_platform_store() -> Result<PlatformStore, String> {
+    use android_native_keyring_store::Store;
+    let default_config = std::collections::HashMap::new();
+    open_or_reset(
+        || Store::new().map(|s| s as PlatformStore),
+        |e| matches!(e, keyring_core::Error::BadStoreFormat(_)),
+        || Store::delete(&default_config).map(|_| ()),
+    )
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn open_platform_store() -> Result<PlatformStore, String> {
+    apple_native_keyring_store::keychain::Store::new()
+        .map(|s| s as PlatformStore)
+        .map_err(|e| format!("open OS secure store: {e}"))
+}
+
+#[cfg(target_os = "windows")]
+fn open_platform_store() -> Result<PlatformStore, String> {
+    windows_native_keyring_store::Store::new()
+        .map(|s| s as PlatformStore)
+        .map_err(|e| format!("open OS secure store: {e}"))
+}
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+fn open_platform_store() -> Result<PlatformStore, String> {
+    zbus_secret_service_keyring_store::Store::new()
+        .map(|s| s as PlatformStore)
+        .map_err(|e| format!("open OS secure store: {e}"))
 }
 
 fn key_entry() -> Result<keyring_core::Entry, String> {
@@ -146,6 +192,50 @@ mod tests {
             *self.secret.borrow_mut() = Some(secret.to_vec());
             Ok(())
         }
+    }
+
+    #[test]
+    fn open_or_reset_wipes_and_reopens_a_store_whose_key_is_lost() {
+        let opens = RefCell::new(0);
+        let resets = RefCell::new(0);
+        let result = open_or_reset(
+            || {
+                *opens.borrow_mut() += 1;
+                if *resets.borrow() == 0 { Err("key lost".to_string()) } else { Ok("store") }
+            },
+            |e| e == "key lost",
+            || {
+                *resets.borrow_mut() += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(result, Ok("store"));
+        assert_eq!((*opens.borrow(), *resets.borrow()), (2, 1));
+    }
+
+    #[test]
+    fn open_or_reset_never_wipes_on_other_errors() {
+        let resets = RefCell::new(0);
+        let result: Result<(), String> = open_or_reset(
+            || Err("dbus unavailable".to_string()),
+            |e| e == "key lost",
+            || {
+                *resets.borrow_mut() += 1;
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(*resets.borrow(), 0, "a transient error must not wipe the store");
+    }
+
+    #[test]
+    fn open_or_reset_fails_when_the_reset_fails() {
+        let result: Result<(), String> = open_or_reset(
+            || Err("key lost".to_string()),
+            |e| e == "key lost",
+            || Err("cannot delete".to_string()),
+        );
+        assert!(result.is_err());
     }
 
     #[test]
