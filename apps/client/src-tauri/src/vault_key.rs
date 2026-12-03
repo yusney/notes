@@ -58,6 +58,14 @@ const KEY_ACCOUNT: &str = "vault-key";
 /// The platform's secure store, through `keyring-core`.
 pub struct OsSecretStore;
 
+/// Runs `f`, turning a panic into an error. Store backends call into native
+/// code (JNI, D-Bus, Keychain); a panic there would otherwise abort the app
+/// from inside an IPC call instead of leaving the session in memory.
+fn without_panic<T>(what: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err(format!("{what}: secure store panicked")))
+}
+
 static DEFAULT_STORE_READY: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
 /// Registers the platform store as keyring-core's default store. A failure is
@@ -68,18 +76,20 @@ fn ensure_default_store() -> Result<(), String> {
         return Ok(());
     }
     #[cfg(target_os = "android")]
-    let store = android_native_keyring_store::Store::new();
+    let store = android_native_keyring_store::Store::new;
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    let store = apple_native_keyring_store::keychain::Store::new();
+    let store = apple_native_keyring_store::keychain::Store::new;
     #[cfg(target_os = "windows")]
-    let store = windows_native_keyring_store::Store::new();
+    let store = windows_native_keyring_store::Store::new;
     #[cfg(all(
         unix,
         not(any(target_os = "macos", target_os = "ios", target_os = "android"))
     ))]
-    let store = zbus_secret_service_keyring_store::Store::new();
+    let store = zbus_secret_service_keyring_store::Store::new;
 
-    let store = store.map_err(|e| format!("open OS secure store: {e}"))?;
+    let store = without_panic("open OS secure store", || {
+        store().map_err(|e| format!("open OS secure store: {e}"))
+    })?;
     keyring_core::set_default_store(store);
     let _ = DEFAULT_STORE_READY.set(());
     Ok(())
@@ -92,17 +102,19 @@ fn key_entry() -> Result<keyring_core::Entry, String> {
 
 impl SecretStore for OsSecretStore {
     fn load(&self) -> Result<Option<Vec<u8>>, String> {
-        match key_entry()?.get_secret() {
+        without_panic("read vault key", || match key_entry()?.get_secret() {
             Ok(secret) => Ok(Some(secret)),
             Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(e) => Err(format!("read vault key: {e}")),
-        }
+        })
     }
 
     fn save(&self, secret: &[u8]) -> Result<(), String> {
-        key_entry()?
-            .set_secret(secret)
-            .map_err(|e| format!("store vault key: {e}"))
+        without_panic("store vault key", || {
+            key_entry()?
+                .set_secret(secret)
+                .map_err(|e| format!("store vault key: {e}"))
+        })
     }
 }
 
@@ -134,6 +146,19 @@ mod tests {
             *self.secret.borrow_mut() = Some(secret.to_vec());
             Ok(())
         }
+    }
+
+    #[test]
+    fn without_panic_turns_a_panic_into_an_error() {
+        let result: Result<(), String> = without_panic("open store", || panic!("android context was not initialized"));
+        let err = result.expect_err("a panic must become an error");
+        assert!(err.contains("open store"), "{err}");
+    }
+
+    #[test]
+    fn without_panic_passes_results_through() {
+        assert_eq!(without_panic("x", || Ok::<_, String>(7)), Ok(7));
+        assert_eq!(without_panic("x", || Err::<u8, _>("boom".to_string())), Err("boom".to_string()));
     }
 
     #[test]

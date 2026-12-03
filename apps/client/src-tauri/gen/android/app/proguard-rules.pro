@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# JNI bridge of android-native-keyring-store: Rust binds to these names.
+-keep class io.crates.keyring.Keyring { *; }
+-keep class io.crates.keyring.Keyring$Companion { *; }
