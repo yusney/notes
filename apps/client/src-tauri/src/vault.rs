@@ -5,7 +5,7 @@
 //! The `#[tauri::command]` wrappers in `lib.rs` resolve the `Stronghold`
 //! plugin state via `app.state::<Stronghold>()` and delegate here.
 
-use iota_stronghold::Client;
+use iota_stronghold::{Client, ClientError};
 use tauri_plugin_stronghold::stronghold::Stronghold;
 
 /// Key used inside the Stronghold store for the refresh token.
@@ -20,14 +20,23 @@ const VAULT_CLIENT: &[u8] = b"notes-vault";
 
 /// Returns the vault client: already loaded in memory, loaded from the
 /// snapshot on disk, or created on first use.
+///
+/// A new, empty client is created only when the snapshot has none
+/// (`ClientDataNotPresent`). Any other load error is returned: creating an
+/// empty client there would overwrite the persisted token on the next save.
 fn vault_client(sh: &Stronghold) -> Result<Client, String> {
-    if let Ok(client) = sh.get_client(VAULT_CLIENT) {
-        return Ok(client);
+    match sh.get_client(VAULT_CLIENT) {
+        Ok(client) => return Ok(client),
+        Err(ClientError::ClientDataNotPresent) => {}
+        Err(e) => return Err(e.to_string()),
     }
-    if let Ok(client) = sh.load_client(VAULT_CLIENT) {
-        return Ok(client);
+    match sh.load_client(VAULT_CLIENT) {
+        Ok(client) => Ok(client),
+        Err(ClientError::ClientDataNotPresent) => {
+            sh.create_client(VAULT_CLIENT).map_err(|e| e.to_string())
+        }
+        Err(e) => Err(e.to_string()),
     }
-    sh.create_client(VAULT_CLIENT).map_err(|e| e.to_string())
 }
 
 /// Insert a UTF-8 string value into the vault and persist the snapshot to
@@ -130,6 +139,24 @@ mod tests {
             Some(&b"rt-persisted"[..]),
             "the refresh token must be persisted to disk, not only kept in memory"
         );
+    }
+
+    /// Snapshots written before the vault used a named client hold no
+    /// client at all; opening one must start an empty vault, not fail.
+    #[test]
+    fn secure_storage_upgrades_a_snapshot_without_the_vault_client() {
+        let path = temp_snapshot_path();
+        {
+            let sh = Stronghold::new(&path, vec![0xA5_u8; 32]).expect("open vault");
+            sh.save().expect("write a snapshot with no client");
+        }
+        let sh = Stronghold::new(&path, vec![0xA5_u8; 32]).expect("reopen vault");
+        assert!(vault_load(&sh, VAULT_KEY_REFRESH_TOKEN).expect("load").is_none());
+        vault_save(&sh, VAULT_KEY_REFRESH_TOKEN, "rt-new").expect("save");
+        let reopened = Stronghold::new(&path, vec![0xA5_u8; 32]).expect("reopen vault");
+        let loaded = vault_load(&reopened, VAULT_KEY_REFRESH_TOKEN).expect("load");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(loaded.as_deref(), Some(&b"rt-new"[..]));
     }
 
     /// Regression: a delete must also be persisted, so a logged-out token
