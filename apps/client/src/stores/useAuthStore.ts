@@ -84,9 +84,15 @@ function refreshSession(
     if (generation !== sessionGeneration) return { status: "superseded" };
     if (!tokens?.accessToken) return { status: "rejected" };
 
-    // Rotate refresh token if the server issued a new one
+    // Rotate refresh token if the server issued a new one. If the vault is
+    // unavailable (e.g. no OS secure store), keep the session in memory: the
+    // fresh access token is valid, only the next launch will ask to sign in.
     if (tokens.refreshToken && tokens.refreshToken !== refreshToken) {
-      await persistToken(tokens.refreshToken);
+      try {
+        await persistToken(tokens.refreshToken);
+      } catch {
+        // ignore — session lives in memory only
+      }
     }
     return { status: "refreshed", tokens };
   })();
