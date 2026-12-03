@@ -13,7 +13,7 @@ export function EmptyState({ onCreate }: EmptyStateProps) {
   return (
     <div
       data-testid="empty-state"
-      className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center"
+      className="flex h-full w-full flex-col items-center justify-center gap-4 p-8 text-center"
     >
       <span aria-hidden="true" className="text-5xl leading-none opacity-70">
         📝

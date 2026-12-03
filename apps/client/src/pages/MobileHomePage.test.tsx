@@ -112,6 +112,12 @@ describe("MobileHomePage (PR3 hotfix — shell-redesign-v1)", () => {
     expect(screen.getByTestId("empty-state")).toBeInTheDocument();
   });
 
+  it("the loading state fills the width of the shell so it is centered on screen", () => {
+    mockStore({ isLoading: true });
+    renderPage();
+    expect(screen.getByTestId("home-loading")).toHaveClass("w-full");
+  });
+
   it("renders the NoteList (data-testid='note-list') when the store has notes (populated case)", () => {
     mockStore({
       notes: [NOTE],
