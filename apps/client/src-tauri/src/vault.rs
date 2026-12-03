@@ -5,35 +5,57 @@
 //! The `#[tauri::command]` wrappers in `lib.rs` resolve the `Stronghold`
 //! plugin state via `app.state::<Stronghold>()` and delegate here.
 
+use iota_stronghold::Client;
 use tauri_plugin_stronghold::stronghold::Stronghold;
 
 /// Key used inside the Stronghold store for the refresh token.
 pub const VAULT_KEY_REFRESH_TOKEN: &[u8] = b"refresh_token";
 
-/// Insert a UTF-8 string value into the Stronghold store and persist
-/// the snapshot to disk so the write survives process restarts.
+/// Name of the Stronghold client that owns the token store.
+///
+/// Only *client* stores are written to the snapshot by `Stronghold::save()`
+/// (`commit_with_keyprovider`). The Stronghold-level `store()` lives in
+/// memory only, so values written there are lost when the app exits.
+const VAULT_CLIENT: &[u8] = b"notes-vault";
+
+/// Returns the vault client: already loaded in memory, loaded from the
+/// snapshot on disk, or created on first use.
+fn vault_client(sh: &Stronghold) -> Result<Client, String> {
+    if let Ok(client) = sh.get_client(VAULT_CLIENT) {
+        return Ok(client);
+    }
+    if let Ok(client) = sh.load_client(VAULT_CLIENT) {
+        return Ok(client);
+    }
+    sh.create_client(VAULT_CLIENT).map_err(|e| e.to_string())
+}
+
+/// Insert a UTF-8 string value into the vault and persist the snapshot to
+/// disk so the write survives process restarts.
 pub fn vault_save(sh: &Stronghold, key: &[u8], value: &str) -> Result<(), String> {
-    let store = sh.store();
-    store
+    vault_client(sh)?
+        .store()
         .insert(key.to_vec(), value.as_bytes().to_vec(), None)
         .map_err(|e| e.to_string())?;
     sh.save().map_err(|e| e.to_string())
 }
 
-/// Read a value from the Stronghold store. Returns `Ok(None)` if the key
-/// was never written.
+/// Read a value from the vault. Returns `Ok(None)` if the key was never
+/// written.
 pub fn vault_load(sh: &Stronghold, key: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    let store = sh.store();
-    store.get(key).map_err(|e| e.to_string())
+    vault_client(sh)?.store().get(key).map_err(|e| e.to_string())
 }
 
-/// Delete a value from the Stronghold store. Idempotent: deleting a missing
-/// key is treated as success so `delete_token` never errors on a stale entry.
+/// Delete a value from the vault and persist the deletion. Idempotent:
+/// deleting a missing key is treated as success so `delete_token` never
+/// errors on a stale entry.
 pub fn vault_delete(sh: &Stronghold, key: &[u8]) -> Result<(), String> {
-    let store = sh.store();
     // `delete` returns the previous value if any; we ignore it because we
     // only care that the entry is gone afterwards.
-    let _ = store.delete(key).map_err(|e| e.to_string())?;
+    let _ = vault_client(sh)?
+        .store()
+        .delete(key)
+        .map_err(|e| e.to_string())?;
     sh.save().map_err(|e| e.to_string())
 }
 
@@ -51,7 +73,7 @@ mod tests {
     /// because the underlying `KeyProvider::try_from` uses `NCKey::load`,
     /// which only accepts 32-byte keys (matches the upstream
     /// `iota_stronghold::security::keyprovider` unit test).
-    fn fresh_stronghold() -> Stronghold {
+    fn temp_snapshot_path() -> std::path::PathBuf {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         let tmp = env::temp_dir().join(format!(
             "notes-vault-test-{}-{}-{}.hold",
@@ -64,6 +86,11 @@ mod tests {
         ));
         // `Stronghold::new` errors if a snapshot already exists at the path.
         let _ = std::fs::remove_file(&tmp);
+        tmp
+    }
+
+    fn fresh_stronghold() -> Stronghold {
+        let tmp = temp_snapshot_path();
         // 32 zero bytes — same shape as the iota_stronghold keyprovider test
         // (`std::iter::repeat(6).take(32)`).
         let password = vec![0xA5_u8; 32];
@@ -82,6 +109,46 @@ mod tests {
             Some(&b"rt-abc-123"[..]),
             "loaded bytes should equal the saved bytes"
         );
+    }
+
+    /// Regression: the token must survive a process restart, i.e. be read
+    /// back from a *new* Stronghold instance opened on the same snapshot.
+    #[test]
+    fn secure_storage_value_survives_reopening_the_snapshot() {
+        let path = temp_snapshot_path();
+        {
+            let sh = Stronghold::new(&path, vec![0xA5_u8; 32]).expect("open vault");
+            vault_save(&sh, VAULT_KEY_REFRESH_TOKEN, "rt-persisted")
+                .expect("vault_save should succeed");
+        }
+        let reopened = Stronghold::new(&path, vec![0xA5_u8; 32]).expect("reopen vault");
+        let loaded = vault_load(&reopened, VAULT_KEY_REFRESH_TOKEN)
+            .expect("vault_load should succeed");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            loaded.as_deref(),
+            Some(&b"rt-persisted"[..]),
+            "the refresh token must be persisted to disk, not only kept in memory"
+        );
+    }
+
+    /// Regression: a delete must also be persisted, so a logged-out token
+    /// does not come back after a restart.
+    #[test]
+    fn secure_storage_delete_survives_reopening_the_snapshot() {
+        let path = temp_snapshot_path();
+        {
+            let sh = Stronghold::new(&path, vec![0xA5_u8; 32]).expect("open vault");
+            vault_save(&sh, VAULT_KEY_REFRESH_TOKEN, "rt-old").expect("save");
+        }
+        {
+            let sh = Stronghold::new(&path, vec![0xA5_u8; 32]).expect("reopen vault");
+            vault_delete(&sh, VAULT_KEY_REFRESH_TOKEN).expect("delete");
+        }
+        let reopened = Stronghold::new(&path, vec![0xA5_u8; 32]).expect("reopen vault");
+        let loaded = vault_load(&reopened, VAULT_KEY_REFRESH_TOKEN).expect("load");
+        let _ = std::fs::remove_file(&path);
+        assert!(loaded.is_none(), "a deleted token must stay deleted after a restart");
     }
 
     #[test]

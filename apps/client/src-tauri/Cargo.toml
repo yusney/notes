@@ -36,6 +36,9 @@ tauri-build = { version = "2", features = [] }
 # recreating it.
 tauri = { version = "2.11", features = ["tray-icon"] }
 tauri-plugin-stronghold = "2"
+# Same version tauri-plugin-stronghold already pulls in; needed to name
+# `Client` for the persisted vault client (see src/vault.rs).
+iota_stronghold = "=2.1.0"
 tauri-plugin-opener = "2"
 tauri-plugin-deep-link = "2"
 serde = { version = "1", features = ["derive"] }
