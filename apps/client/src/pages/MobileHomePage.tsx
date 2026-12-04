@@ -104,7 +104,7 @@ export function MobileHomePage() {
     return (
       <div
         data-testid="home-loading"
-        className="flex h-full items-center justify-center text-sm text-text-secondary"
+        className="flex h-full w-full items-center justify-center text-sm text-text-secondary"
       >
         Cargando notas…
       </div>

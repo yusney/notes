@@ -3,6 +3,11 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { EmptyState } from "./EmptyState";
 
 describe("EmptyState (S1)", () => {
+  it("fills the width of its flex-row parent so it is centered on screen", () => {
+    render(<EmptyState onCreate={vi.fn()} />);
+    expect(screen.getByTestId("empty-state")).toHaveClass("w-full");
+  });
+
   it("renders the empty-state copy 'Aún no tienes notas'", () => {
     render(<EmptyState onCreate={vi.fn()} />);
 
