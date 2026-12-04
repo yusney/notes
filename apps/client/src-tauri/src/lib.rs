@@ -6,11 +6,7 @@ use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_stronghold::stronghold::Stronghold;
 
 mod vault;
-
-// 32-byte key required by iota_stronghold's KeyProvider (NCKey::load).
-// Embedded in the binary — acceptable for v1.0 single-user installed clients.
-// Machine-specific keying is a v1.1 hardening task.
-const VAULT_PASSWORD: [u8; 32] = [0xA5; 32];
+mod vault_key;
 
 /// Lazily creates and manages the `Stronghold` vault on first access.
 ///
@@ -25,6 +21,13 @@ fn get_stronghold(app: &tauri::AppHandle) -> Result<&Stronghold, String> {
     if let Some(state) = app.try_state::<Stronghold>() {
         return Ok(state.inner());
     }
+    // IPC calls can arrive on several threads (Android). Serialize the first
+    // open so two calls cannot each generate and store a different key.
+    static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _init = INIT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(state) = app.try_state::<Stronghold>() {
+        return Ok(state.inner());
+    }
     let snapshot_path = app
         .path()
         .app_local_data_dir()
@@ -33,8 +36,11 @@ fn get_stronghold(app: &tauri::AppHandle) -> Result<&Stronghold, String> {
     if let Some(parent) = snapshot_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("create vault dir: {e}"))?;
     }
-    let sh = Stronghold::new(&snapshot_path, VAULT_PASSWORD.to_vec())
-        .map_err(|e| format!("init stronghold: {e}"))?;
+    // Per-install key from the OS secure store; no fallback key. If the
+    // store is unavailable this errors, the token is not persisted and the
+    // session lives in memory only.
+    let key = vault_key::obtain_vault_key(&vault_key::OsSecretStore)?;
+    let sh = vault::open_vault(&snapshot_path, &key)?;
     app.manage(sh);
     Ok(app
         .try_state::<Stronghold>()

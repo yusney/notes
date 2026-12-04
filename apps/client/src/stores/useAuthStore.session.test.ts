@@ -106,6 +106,40 @@ describe("useAuthStore session lifecycle", () => {
     expect(useAuthStore.getState().isInitialized).toBe(true);
   });
 
+  it("persist failure during initialize: still signs in with the fresh access token", async () => {
+    const vault: Vault = { stored: "rt-1", failSave: true };
+    setup(vault);
+    let err: unknown = null;
+    await act(async () => {
+      try {
+        await useAuthStore.getState().initialize();
+      } catch (e) {
+        err = e;
+      }
+    });
+    expect(err).toBeNull();
+    expect(useAuthStore.getState().isInitialized).toBe(true);
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    expect(useAuthStore.getState().accessToken).toBe("access-2");
+  });
+
+  it("persist failure during refreshAccessToken: keeps the session with the fresh access token", async () => {
+    const vault: Vault = { stored: "rt-1", failSave: true };
+    setup(vault);
+    useAuthStore.setState({ user: { id: "1", email: "a@b.com", name: "A" }, accessToken: "access-1", isAuthenticated: true, isInitialized: true });
+    let err: unknown = null;
+    await act(async () => {
+      try {
+        await useAuthStore.getState().refreshAccessToken();
+      } catch (e) {
+        err = e;
+      }
+    });
+    expect(err).toBeNull();
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    expect(useAuthStore.getState().accessToken).toBe("access-2");
+  });
+
   it("after a failed refresh, the next refresh starts a fresh request", async () => {
     const vault: Vault = { stored: "rt-1", failSave: true };
     const b = setup(vault);
