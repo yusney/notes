@@ -228,6 +228,109 @@ describe("useAuthStore", () => {
   });
 
   // ────────────────────────────────────────────────────────────────────────
+  // Single-flight refresh: refresh tokens are single-use (rotated on every
+  // /api/auth/refresh). Concurrent refreshes must share one request, or the
+  // losers present an already-used token, get rejected and log the user out.
+  describe("refresh single-flight", () => {
+    function setupRotatingBackend() {
+      const saved: string[] = [];
+      let stored = "rt-1";
+      const invokeModPromise = import("@tauri-apps/api/core");
+      const fetchMock = vi.fn(async (url: string) => {
+        if (url.endsWith("/api/auth/refresh")) {
+          await new Promise((r) => setTimeout(r, 10));
+          const used = fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/api/auth/refresh")).length > 1;
+          return used
+            ? { ok: false, status: 401, json: async () => ({}) }
+            : { ok: true, status: 200, json: async () => ({ accessToken: "access-2", refreshToken: "rt-2" }) };
+        }
+        if (url.endsWith("/api/user/profile")) {
+          return { ok: true, status: 200, json: async () => ({ id: "1", email: "a@b.com", displayName: "A" }) };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      });
+      global.fetch = fetchMock as unknown as typeof fetch;
+      return invokeModPromise.then(({ invoke }) => {
+        vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+          if (cmd === "load_token") return stored;
+          if (cmd === "save_token") {
+            stored = (args as { token: string }).token;
+            saved.push(stored);
+          }
+          return undefined;
+        });
+        const refreshCalls = () =>
+          fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/api/auth/refresh")).length;
+        const logoutCalls = () =>
+          fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/api/auth/logout")).length;
+        return { saved, refreshCalls, logoutCalls };
+      });
+    }
+
+    it("concurrent refreshAccessToken calls share one refresh request and keep the session", async () => {
+      const backend = await setupRotatingBackend();
+      act(() => {
+        useAuthStore.setState({
+          user: { id: "1", email: "a@b.com", name: "A" },
+          accessToken: "access-1",
+          isAuthenticated: true,
+        });
+      });
+
+      await act(async () => {
+        await Promise.all([
+          useAuthStore.getState().refreshAccessToken(),
+          useAuthStore.getState().refreshAccessToken(),
+          useAuthStore.getState().refreshAccessToken(),
+        ]);
+      });
+
+      expect(backend.refreshCalls()).toBe(1);
+      expect(backend.logoutCalls()).toBe(0);
+      expect(backend.saved).toEqual(["rt-2"]);
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      expect(useAuthStore.getState().accessToken).toBe("access-2");
+    });
+
+    it("initialize and a concurrent refreshAccessToken share one refresh request", async () => {
+      const clientModule = await import("../api/client");
+      const loadSpy = vi.spyOn(clientModule, "loadRuntimeConfig").mockResolvedValue();
+      const backend = await setupRotatingBackend();
+      act(() => {
+        useAuthStore.setState({ isInitialized: false });
+      });
+
+      await act(async () => {
+        await Promise.all([
+          useAuthStore.getState().initialize(),
+          useAuthStore.getState().refreshAccessToken(),
+        ]);
+      });
+
+      expect(backend.refreshCalls()).toBe(1);
+      expect(backend.logoutCalls()).toBe(0);
+      expect(backend.saved).toEqual(["rt-2"]);
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      expect(useAuthStore.getState().accessToken).toBe("access-2");
+      loadSpy.mockRestore();
+    });
+
+    it("a single refreshAccessToken still rotates and persists the new refresh token", async () => {
+      const backend = await setupRotatingBackend();
+      act(() => {
+        useAuthStore.setState({ accessToken: "access-1", isAuthenticated: true });
+      });
+
+      await act(async () => {
+        await useAuthStore.getState().refreshAccessToken();
+      });
+
+      expect(backend.refreshCalls()).toBe(1);
+      expect(backend.saved).toEqual(["rt-2"]);
+      expect(useAuthStore.getState().accessToken).toBe("access-2");
+    });
+  });
+
   // REQ-PERF-01 — Auth init parallelization
   // initialize() MUST run loadRuntimeConfig and restoreToken concurrently via
   // Promise.all, so the login route can paint before token resolve.
