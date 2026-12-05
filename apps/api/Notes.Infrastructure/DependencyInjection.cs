@@ -1,10 +1,12 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Notes.Application.Common.Interfaces;
 using Notes.Infrastructure.Auth.OAuthProviders;
 using Notes.Infrastructure.Persistence;
 using Notes.Infrastructure.Persistence.Repositories;
+using Notes.Infrastructure.AppUpdates;
 using Notes.Infrastructure.Services;
 
 namespace Notes.Infrastructure;
@@ -75,6 +77,13 @@ public static class DependencyInjection
                 clientId: config["OAuth:GitHub:ClientId"] ?? string.Empty,
                 clientSecret: config["OAuth:GitHub:ClientSecret"] ?? string.Empty);
         });
+
+        // Latest published client release, for the app's update check
+        services.AddMemoryCache();
+        services.AddSingleton<ILatestReleaseProvider>(sp => new GitHubLatestReleaseProvider(
+            sp.GetRequiredService<IHttpClientFactory>().CreateClient("GitHubReleases"),
+            sp.GetRequiredService<IMemoryCache>(),
+            sp.GetRequiredService<IConfiguration>()["Releases:GitHubRepository"] ?? "yusney/notes"));
 
         return services;
     }

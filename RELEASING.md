@@ -175,8 +175,18 @@ Two version fields must move together:
 `versionCode` (Android-only, in `tauri.conf.json > bundle > android`) does
 **not** need to be bumped manually — Tauri derives it from
 `major*1000000 + minor*1000 + patch` automatically
-(`0.3.7 → 1003007`). If you need a sequential scheme (e.g. CI
-re-runs), override `bundle.android.versionCode` explicitly.
+(`0.3.10 → 3010`, `0.3.11 → 3011`). Do not set
+`bundle.android.versionCode`: a fixed value would ship every version
+with the same code, and Play rejects any upload whose code is not
+higher than the last one (0.3.10 went to internal testing as `1`).
+
+The app shows its version in Settings and, on every launch, asks the API
+(`GET /api/app/latest-version`) for the latest **published** GitHub release.
+If it is newer, it suggests updating: desktop opens the release page,
+Android opens Google Play. Drafts are never offered, so users only see a
+version once step 4 below publishes it. On Android, publish the GitHub
+release only once the same version is live on Google Play, or the link
+leads to a store page that cannot update yet.
 
 ### 2. Commit and tag
 
