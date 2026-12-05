@@ -228,6 +228,7 @@ Set production secrets in Dokploy environment panel (never in the repository).
 | GET/POST | `/api/tabs` | JWT | Manage tabs |
 | GET/POST | `/api/notes` | JWT | Manage notes |
 | GET/POST | `/api/tags` | JWT | Manage tags |
+| GET | `/api/app/latest-version` | — | Latest published client release `{ "version", "url" }` for the app's update check (cached 15 min), or `204` when unknown |
 | GET | `/privacy` | No | Public privacy policy page (Spanish) |
 | GET | `/account-deletion` | No | Public account deletion instructions page (Spanish) |
 

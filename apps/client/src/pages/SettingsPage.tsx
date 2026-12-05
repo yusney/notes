@@ -8,6 +8,7 @@ import { MobileShell } from "../components/layout/MobileShell";
 import { MobilePageFrame } from "../components/layout/MobilePageFrame";
 import { withTimeout, TimeoutError } from "../lib/withTimeout";
 import { useIsMobileViewport } from "../hooks/useIsMobileViewport";
+import { APP_VERSION } from "../lib/updateCheck";
 
 const THEME_OPTIONS = [
   { value: "system", label: "Sistema" },
@@ -179,6 +180,8 @@ export function SettingsPage() {
             {isSaving ? "Guardando…" : "Guardar configuración"}
           </button>
         </section>
+
+        <p className="text-xs text-text-secondary" data-testid="app-version">Versión {APP_VERSION}</p>
       </div>
     </MobilePageFrame>
   );

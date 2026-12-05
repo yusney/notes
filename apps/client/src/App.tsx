@@ -5,6 +5,7 @@ import { RouteSuspenseFallback } from "./components/router/RouteSuspenseFallback
 import { RouteErrorBoundary } from "./components/router/RouteErrorBoundary";
 import { useTheme } from "./hooks/useTheme";
 import { CloseDialog } from "./components/CloseDialog";
+import { UpdateBanner } from "./components/UpdateBanner";
 
 // REQ-PERF-02 — every page is loaded via React.lazy() so its module +
 // heavy deps (TipTap on editor routes, etc.) land in a separate chunk
@@ -173,11 +174,15 @@ export function AppRoutes() {
   );
 }
 
+// Only the installed app checks for updates; the browser always serves the latest build.
+const isTauriApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
 export default function App() {
   return (
     <BrowserRouter>
       <ThemeWatcher />
       <CloseDialog />
+      {isTauriApp && <UpdateBanner />}
       <AuthProvider>
         <AppRoutes />
       </AuthProvider>
