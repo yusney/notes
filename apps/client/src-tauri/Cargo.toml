@@ -21,11 +21,14 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # Default — NO Tauri features enabled. Cargo features are additive and
 # cannot be removed once added to the base, so any platform-only feature
-# (`tray-icon`, `devtools`) must be declared in a per-target `dependencies`
-# block below. Putting them on the base would leak them into Android
-# builds (audit #2317): `devtools` enables the WebView inspector in
-# production APK/AAB, and `tray-icon` is compiled on mobile where there
+# (`tray-icon`) must be declared in a per-target `dependencies` block
+# below. Putting it on the base would compile it on mobile, where there
 # is no system tray.
+#
+# Never enable the `devtools` feature on any target: it turns the WebView
+# inspector on in release builds, where anyone can then run scripts with
+# the app's IPC access (e.g. read the stored session). Debug builds
+# (`tauri dev`) have the inspector without it.
 #
 # Pinned to Tauri >= 2.11 to track current releases. Note: tauri 2.11.x
 # still resolves `tao` 0.35.x (see Cargo.lock), so this bump does NOT by
@@ -50,10 +53,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # Desktop-only Tauri features — declared per-target so Android/iOS
-# builds don't inherit them. `devtools` is a debug-only WebView
-# inspector and MUST NOT ship in production mobile builds.
+# builds don't inherit them.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri = { version = "2", features = ["tray-icon", "devtools"] }
+tauri = { version = "2", features = ["tray-icon"] }
 
 [target."cfg(any(target_os = \"macos\", windows, target_os = \"linux\"))".dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
