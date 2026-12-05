@@ -111,3 +111,42 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # ── Deploy: redeploy the API in Dokploy with the image just published ──────
+  # Runs only after the image is in GHCR, so Dokploy never pulls the old one.
+  # Uses the API application's deploy webhook (Dokploy → api → Deployments →
+  # Webhook URL), which can only redeploy that one application. Store it in the
+  # DOKPLOY_DEPLOY_WEBHOOK secret; without it the job is skipped, not failed.
+  deploy:
+    name: Deploy API (Dokploy)
+    runs-on: ubuntu-latest
+    needs: docker-publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: deploy-api
+      cancel-in-progress: false
+    env:
+      DOKPLOY_DEPLOY_WEBHOOK: ${{ secrets.DOKPLOY_DEPLOY_WEBHOOK }}
+
+    steps:
+      - name: Trigger the Dokploy deploy
+        run: |
+          if [ -z "$DOKPLOY_DEPLOY_WEBHOOK" ]; then
+            echo "::notice::DOKPLOY_DEPLOY_WEBHOOK is not set; skipping the deploy."
+            exit 0
+          fi
+          # An empty JSON body makes Dokploy deploy the image configured in the
+          # application. Dokploy answers 301/400/404 with a message when it skips
+          # or fails, so only a 200 with its success message counts as deployed.
+          body="$RUNNER_TEMP/dokploy-response.json"
+          status=$(curl --silent --show-error --max-time 60 \
+            -o "$body" -w '%{http_code}' \
+            -X POST "$DOKPLOY_DEPLOY_WEBHOOK" \
+            -H "Content-Type: application/json" \
+            -d '{}')
+          echo "Dokploy answered HTTP $status: $(cat "$body")"
+          if [ "$status" != "200" ] || ! grep -q "deployed successfully" "$body"; then
+            echo "::error::Dokploy did not start the deploy (HTTP $status)."
+            exit 1
+          fi
+          echo "::notice::Dokploy deploy started for ${GITHUB_SHA::7}."
