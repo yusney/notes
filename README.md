@@ -198,16 +198,14 @@ Quick summary of the flow:
 ## Deployment (Dokploy + VPS)
 
 1. Push to `main` → CI tests and publishes `ghcr.io/yusney/notes/api` (`latest` and `sha-<commit>`).
-2. The `Deploy API (Dokploy)` job then calls Dokploy's `POST /api/application.deploy`, so the deploy always starts after the new image exists.
+2. The `Deploy API (Dokploy)` job then calls the API application's Dokploy deploy webhook, so the deploy always starts after the new image exists.
 3. Dokploy pulls the image and restarts the API.
 
-The deploy job needs three repository secrets; without them it is skipped:
+The deploy job needs one repository secret; without it the job is skipped:
 
 | Secret | Value |
 |--------|-------|
-| `DOKPLOY_URL` | Dokploy panel URL, e.g. `https://dokploy.example.com` |
-| `DOKPLOY_API_KEY` | API key (Settings → Profile → API/CLI Keys) of a Dokploy user limited to this project |
-| `DOKPLOY_APPLICATION_ID` | The API application's id (`GET /api/project.all`) |
+| `DOKPLOY_DEPLOY_WEBHOOK` | Webhook URL from Dokploy → **api** → **Deployments** (`https://<dokploy>/api/deploy/<token>`). It can only redeploy this application; regenerate it there if it leaks. |
 
 To redeploy by hand, use **Deploy** in the Dokploy panel. Set production secrets in Dokploy environment panel (never in the repository).
 
