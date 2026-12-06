@@ -1373,3 +1373,61 @@ describe("NoteList — mobile row density (REQ-LIST-02)", () => {
     expect(list.className).not.toMatch(/(^|\s)w-80(\s|$)/);
   });
 });
+
+// ── Mobile trash button ───────────────────────────────────────────────────
+//
+// Mobile rows get an always-visible trash button on the right edge. It opens
+// the same DeleteConfirmDialog as long-press → Eliminar, which stays.
+
+describe("NoteList — mobile trash button", () => {
+  it("renders a visible trash button per row when showDeleteButton is set", () => {
+    render(
+      <NoteList
+        notes={mockNotes}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+        showDeleteButton
+      />,
+    );
+
+    const buttons = screen.getAllByRole("button", { name: "Eliminar nota" });
+    expect(buttons).toHaveLength(mockNotes.length);
+    for (const button of buttons) {
+      expect(button.className).not.toMatch(/\bhidden\b/);
+      expect(button.className).toMatch(/\bsize-11\b/);
+    }
+  });
+
+  it("tapping the trash opens the delete confirmation without opening the note", () => {
+    const onNoteSelect = vi.fn();
+    render(
+      <NoteList
+        notes={mockNotes}
+        activeNoteId={null}
+        onNoteSelect={onNoteSelect}
+        onCreateNote={vi.fn()}
+        showDeleteButton
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId(`note-trash-${mockNotes[0].id}`));
+
+    expect(screen.getByText(/eliminar nota/i, { selector: "h2" })).toBeInTheDocument();
+    expect(screen.getByTestId("delete-confirm-confirm")).toBeInTheDocument();
+    expect(onNoteSelect).not.toHaveBeenCalled();
+  });
+
+  it("does not render the trash button by default", () => {
+    render(
+      <NoteList
+        notes={mockNotes}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Eliminar nota" })).not.toBeInTheDocument();
+  });
+});
