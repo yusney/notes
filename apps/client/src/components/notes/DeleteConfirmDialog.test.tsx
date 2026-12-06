@@ -91,12 +91,12 @@ describe("DeleteConfirmDialog", () => {
     expect(screen.getByRole("button", { name: /eliminar/i })).toBeInTheDocument();
   });
 
-  it("shows the irreversible-action copy", async () => {
+  it("explains the note goes to the trash for 3 days", async () => {
     renderDialog();
     await waitFor(() => {
       expect(screen.getByRole("dialog")).toBeInTheDocument();
     });
-    expect(screen.getByText(/esta acción no se puede deshacer/i)).toBeInTheDocument();
+    expect(screen.getByText("Irá a la papelera. Podés recuperarla durante 3 días.")).toBeInTheDocument();
   });
 
   it("hides share-warning copy when hasActiveShares === false", async () => {

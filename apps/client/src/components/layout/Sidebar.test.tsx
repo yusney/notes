@@ -96,4 +96,15 @@ describe("Sidebar", () => {
     expect(screen.getByTestId("tab-t2-count")).toHaveTextContent("0");
     expect(screen.getByTestId("tab-t3-count")).toHaveTextContent("0");
   });
+
+  it("offers a delete button per space that does not select it", () => {
+    const onDeleteTab = vi.fn();
+    const onTabSelect = vi.fn();
+    renderSidebar({ onDeleteTab, onTabSelect });
+
+    fireEvent.click(screen.getByRole("button", { name: "Eliminar espacio Backend" }));
+
+    expect(onDeleteTab).toHaveBeenCalledWith(mockTabs[1]);
+    expect(onTabSelect).not.toHaveBeenCalled();
+  });
 });

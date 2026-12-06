@@ -6,6 +6,8 @@ import { MobileShell } from "../components/layout/MobileShell";
 import { NoteList } from "../components/notes/NoteList";
 import { SearchBar } from "../components/notes/SearchBar";
 import { DeleteConfirmDialog } from "../components/notes/DeleteConfirmDialog";
+import type { Tab } from "../types";
+import { DeleteTabDialog } from "../components/notes/DeleteTabDialog";
 import { CreateTabDialog } from "../components/CreateTabDialog";
 import { TagFilter } from "../components/notes/TagFilter";
 import { ActiveFiltersBar } from "../components/notes/ActiveFiltersBar";
@@ -49,6 +51,7 @@ export function MainLayout() {
     fetchNotes,
     fetchNote,
     createTab,
+    deleteTab,
     createNote,
     updateNote,
     moveNoteToTab,
@@ -146,6 +149,10 @@ export function MainLayout() {
     noteId: string;
     title: string;
   } | null>(null);
+
+  // Space awaiting delete confirmation: deleting a space always warns,
+  // because its notes go to the trash with it.
+  const [pendingTabDelete, setPendingTabDelete] = useState<Tab | null>(null);
 
   const [isCreateTabDialogOpen, setIsCreateTabDialogOpen] = useState(false);
 
@@ -298,6 +305,7 @@ export function MainLayout() {
               fetchNotes(id);
             }}
             onCreateTab={handleCreateTab}
+            onDeleteTab={setPendingTabDelete}
             userName={user?.name}
             onLogout={logout}
           />
@@ -418,6 +426,16 @@ export function MainLayout() {
             noteTitle={pendingDelete.title}
           />
         )}
+
+        <DeleteTabDialog
+          open={pendingTabDelete !== null}
+          tabName={pendingTabDelete?.name ?? ""}
+          noteCount={pendingTabDelete?.noteCount ?? 0}
+          onConfirm={async () => {
+            if (pendingTabDelete) await deleteTab(pendingTabDelete.id);
+          }}
+          onClose={() => setPendingTabDelete(null)}
+        />
 
         <CreateTabDialog
           open={isCreateTabDialogOpen}
