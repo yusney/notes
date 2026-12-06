@@ -5,7 +5,11 @@ using Microsoft.Extensions.Configuration;
 namespace Notes.Api.Middleware;
 
 /// <summary>
-/// Enforces per-IP rate limiting on /api/auth/* endpoints.
+/// Enforces per-IP rate limiting on endpoints that accept guessable secrets
+/// (passwords, reset tokens, one-time OAuth codes) and on public share links.
+/// Session plumbing (logout, refresh, OAuth start/callback/done) is exempt:
+/// a normal login → logout → login cycle must never be throttled, and those
+/// endpoints only accept unguessable tokens or server-side redirects.
 /// Reads limits from IConfiguration:
 ///   RateLimit:MaxRequests  (default: 5)
 ///   RateLimit:WindowSeconds (default: 60)
@@ -19,6 +23,17 @@ public sealed class RateLimitingMiddleware
 
     // Key: IP address string → (count, windowStart)
     private readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> _counters = new();
+
+    private static readonly PathString[] LimitedPaths =
+    [
+        "/api/auth/login",
+        "/api/auth/register",
+        "/api/auth/forgot-password",
+        "/api/auth/reset-password",
+        "/api/auth/validate-reset-token",
+        "/api/auth/oauth/client/exchange",
+        "/share",
+    ];
 
     public RateLimitingMiddleware(RequestDelegate next, IConfiguration configuration)
     {
@@ -36,22 +51,7 @@ public sealed class RateLimitingMiddleware
             return;
         }
 
-        // Only apply rate limiting to auth and public share endpoints.
-        // OAuth callbacks are exempt — they are server-side redirects from
-        // Google/GitHub, not user-initiated requests, and must not be throttled.
-        var path = context.Request.Path;
-        var isOAuthCallback = path.StartsWithSegments("/api/auth/oauth", StringComparison.OrdinalIgnoreCase)
-            && path.Value != null
-            && path.Value.EndsWith("/callback", StringComparison.OrdinalIgnoreCase);
-
-        if (isOAuthCallback)
-        {
-            await _next(context);
-            return;
-        }
-
-        if (!path.StartsWithSegments("/api/auth", StringComparison.OrdinalIgnoreCase) &&
-            !path.StartsWithSegments("/share", StringComparison.OrdinalIgnoreCase))
+        if (!IsRateLimited(context.Request.Path))
         {
             await _next(context);
             return;
@@ -82,4 +82,7 @@ public sealed class RateLimitingMiddleware
 
         await _next(context);
     }
+
+    private static bool IsRateLimited(PathString path) =>
+        LimitedPaths.Any(limited => path.StartsWithSegments(limited, StringComparison.OrdinalIgnoreCase));
 }
