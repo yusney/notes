@@ -188,8 +188,10 @@ interface NoteEditorProps {
    * variant:
    *   - replaces the wide `Cancelar` / `Guardar` row with a
    *     status-only header (auto-save handles persistence);
-   *   - mounts `NoteEditorMobileToolbar` at the BOTTOM of the editor
-   *     pane (sticky) with 44×44 px touch targets (REQ-EDIT-03);
+   *   - mounts `NoteEditorMobileToolbar` at the TOP of the editor pane,
+   *     outside the scroll area, with 44×44 px touch targets
+   *     (REQ-EDIT-03). Android 15+ draws the soft keyboard over the
+   *     bottom of the WebView, so a bottom toolbar would be hidden;
    *   - applies `pb-[env(safe-area-inset-bottom)]` on the content
    *     area so the virtual keyboard never covers the last line
    *     (REQ-EDIT-05);
@@ -526,7 +528,9 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
             : "note-editor mx-auto w-full max-w-4xl min-h-0 flex-1 overflow-hidden border border-b-0 border-border bg-surface-elevated flex flex-col"
         }
       >
-        {!isMobile && <EditorToolbar editor={editor} />}
+        {isMobile
+          ? editor && <NoteEditorMobileToolbar editor={editor} />
+          : <EditorToolbar editor={editor} />}
         {editor && (
           <CodeBlockBubbleMenu editor={editor} onFormat={handleFormatCodeBlock} />
         )}
@@ -540,11 +544,7 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
         >
           <EditorContent editor={editor} />
         </div>
-        {isMobile && editor ? (
-          <NoteEditorMobileToolbar editor={editor} />
-        ) : (
-          <EditorStatusBar text={editorText} onCopy={handleCopyContent} />
-        )}
+        {!isMobile && <EditorStatusBar text={editorText} onCopy={handleCopyContent} />}
       </div>
     </div>
   );

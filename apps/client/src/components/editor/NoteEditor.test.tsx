@@ -611,12 +611,20 @@ describe("NoteEditor", () => {
       expect(screen.getByRole("button", { name: /cancelar edición/i })).toBeInTheDocument();
     });
 
-    it("mobile variant mounts the NoteEditorMobileToolbar at the bottom of the editor pane", () => {
+    // Android 15+ (targetSdk 36) draws the soft keyboard over the bottom of
+    // the WebView instead of resizing it, so a bottom toolbar ends up hidden
+    // under the keyboard. It sits above the text, outside the scroll area.
+    it("mobile variant mounts the NoteEditorMobileToolbar above the scrollable content", () => {
       const { container } = render(
         <NoteEditor note={mockNote} onSave={vi.fn()} variant="mobile" />
       );
       const toolbar = container.querySelector('[data-testid="editor-toolbar"]');
+      const content = container.querySelector(".note-editor-content");
       expect(toolbar).not.toBeNull();
+      expect(content).not.toBeNull();
+      expect(toolbar!.compareDocumentPosition(content!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(content!.contains(toolbar)).toBe(false);
+      expect(toolbar!.className).toMatch(/\bshrink-0\b/);
     });
 
     it("mobile variant does NOT render the wide Guardar button (auto-save handles persistence)", () => {
