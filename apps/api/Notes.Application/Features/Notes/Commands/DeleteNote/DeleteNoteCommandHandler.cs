@@ -22,7 +22,8 @@ public class DeleteNoteCommandHandler : IRequestHandler<DeleteNoteCommand, Resul
         if (note is null || note.UserId != request.UserId)
             return Result.Fail("Note not found.");
 
-        await _noteRepository.DeleteAsync(request.NoteId, cancellationToken);
+        // Soft delete: the note goes to the trash and can be restored.
+        note.MoveToTrash(DateTime.UtcNow);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return Result.Ok();

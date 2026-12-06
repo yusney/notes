@@ -15,6 +15,8 @@ public interface INoteRepository
         bool isFavoriteOnly = false, CancellationToken ct = default);
     Task<List<Note>> GetAllForUserAsync(Guid userId, CancellationToken ct = default);
     /// <summary>Number of notes per tab for the user; tabs without notes are absent.</summary>
+    /// <summary>Live (not trashed) notes of a tab, tracked for update.</summary>
+    Task<List<Note>> GetByTabIdAsync(Guid tabId, CancellationToken ct = default);
     Task<Dictionary<Guid, int>> CountByTabAsync(Guid userId, CancellationToken ct = default);
     Task AddAsync(Note note, CancellationToken ct = default);
     Task UpdateAsync(Note note, CancellationToken ct = default);

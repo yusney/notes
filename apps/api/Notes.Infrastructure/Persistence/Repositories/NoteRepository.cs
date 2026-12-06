@@ -12,6 +12,9 @@ public sealed class NoteRepository : INoteRepository
 
     public NoteRepository(ApplicationDbContext db) => _db = db;
 
+    public Task<List<Note>> GetByTabIdAsync(Guid tabId, CancellationToken ct = default)
+        => _db.Notes.Where(n => n.TabId == tabId).ToListAsync(ct);
+
     public Task<Dictionary<Guid, int>> CountByTabAsync(Guid userId, CancellationToken ct = default)
         => _db.Notes
             .Where(n => n.UserId == userId)
