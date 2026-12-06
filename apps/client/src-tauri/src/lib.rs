@@ -73,6 +73,28 @@ fn delete_token(app: tauri::AppHandle) -> Result<(), String> {
     vault::vault_delete(sh, vault::VAULT_KEY_REFRESH_TOKEN)
 }
 
+/// Saves the JSON map of unsynced note drafts in the encrypted vault.
+#[tauri::command]
+fn save_note_drafts(app: tauri::AppHandle, drafts: String) -> Result<(), String> {
+    let sh = get_stronghold(&app)?;
+    vault::vault_save(sh, vault::VAULT_KEY_NOTE_DRAFTS, &drafts)
+}
+
+/// Loads the JSON map of unsynced note drafts, or `None` when there are none.
+#[tauri::command]
+fn load_note_drafts(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let sh = get_stronghold(&app)?;
+    vault::vault_load(sh, vault::VAULT_KEY_NOTE_DRAFTS)
+        .map(|opt| opt.and_then(|b| String::from_utf8(b).ok()))
+}
+
+/// Deletes every note draft (explicit logout). Idempotent.
+#[tauri::command]
+fn delete_note_drafts(app: tauri::AppHandle) -> Result<(), String> {
+    let sh = get_stronghold(&app)?;
+    vault::vault_delete(sh, vault::VAULT_KEY_NOTE_DRAFTS)
+}
+
 /// Called by the frontend when the user chooses "Minimize to tray".
 /// Hides the window so the process keeps running in the system tray.
 #[tauri::command]
@@ -115,6 +137,9 @@ pub fn run() {
             save_token,
             load_token,
             delete_token,
+            save_note_drafts,
+            load_note_drafts,
+            delete_note_drafts,
             hide_to_tray,
             exit_app,
             oauth_loopback::start_oauth_loopback

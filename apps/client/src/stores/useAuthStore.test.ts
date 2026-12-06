@@ -86,6 +86,25 @@ describe("useAuthStore", () => {
       expect(result.current.isAuthenticated).toBe(false);
     });
 
+    it("logout deletes the local note drafts so the next user cannot see them", async () => {
+      const { invoke } = await import("@tauri-apps/api/core");
+      vi.mocked(invoke).mockClear();
+      const { result } = renderHook(() => useAuthStore());
+      act(() => {
+        useAuthStore.setState({
+          user: { id: "1", email: "a@b.com", name: "Test" },
+          accessToken: "token-123",
+          isAuthenticated: true,
+        });
+      });
+
+      await act(async () => {
+        await result.current.logout();
+      });
+
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith("delete_note_drafts");
+    });
+
     it("logout_sends_authorization_bearer_header_on_post_logout", async () => {
       // Spec REQ-AUTH-02 (amended): logout must hit POST /api/auth/logout
       // with an Authorization: Bearer <accessToken> header so the backend's

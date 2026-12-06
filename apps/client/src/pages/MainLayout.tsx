@@ -12,6 +12,7 @@ import { ActiveFiltersBar } from "../components/notes/ActiveFiltersBar";
 import { UndoMoveToast } from "../components/notes/UndoMoveToast";
 import { EditorSkeleton } from "../components/editor/EditorSkeleton";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
+import { useDraftSync } from "../hooks/useDraftSync";
 import { useNoteStore } from "../stores/useNoteStore";
 import { useAuthStore } from "../stores/useAuthStore";
 import { useTagStore } from "../stores/useTagStore";
@@ -117,6 +118,9 @@ export function MainLayout() {
         sortBy: prefs.sortBy ?? "creation",
         sortOrder: prefs.sortOrder ?? "desc",
       });
+      // Push edits whose save failed last time (kept as local drafts)
+      // before fetching, so the list shows them. Never blocks the load.
+      await useNoteStore.getState().syncDrafts().catch(() => undefined);
       // Now fetch with correct sort preferences
       // fetchTabs and fetchTags are independent — run in parallel
       await Promise.all([
@@ -128,6 +132,8 @@ export function MainLayout() {
     }
     init();
   }, [isAuthenticated]);
+
+  useDraftSync(isAuthenticated);
 
   // Note awaiting delete confirmation. Every delete asks first; the dialog
   // also loads and shows the share-link warning when the note has any.
