@@ -93,4 +93,70 @@ public class RateLimitingMiddlewareTests
         await limiter.InvokeAsync(ctxB);
         ctxB.Response.StatusCode.Should().Be(200);
     }
+
+    private static DefaultHttpContext BuildContext(string path, string ip = "10.0.0.50")
+    {
+        var ctx = new DefaultHttpContext();
+        ctx.Connection.RemoteIpAddress = System.Net.IPAddress.Parse(ip);
+        ctx.Request.Path = path;
+        ctx.Response.Body = new System.IO.MemoryStream();
+        return ctx;
+    }
+
+    // A login, logout and new login happen within seconds. Session-plumbing
+    // endpoints must never burn the credential budget or be throttled.
+    [Theory]
+    [InlineData("/api/auth/logout")]
+    [InlineData("/api/auth/refresh")]
+    [InlineData("/api/auth/oauth/google")]
+    [InlineData("/api/auth/oauth/github")]
+    [InlineData("/api/auth/oauth/google/callback")]
+    [InlineData("/api/auth/oauth/done")]
+    public async Task InvokeAsync_SessionEndpoints_NotRateLimited(string path)
+    {
+        var limiter = new RateLimitingMiddleware(_ => Task.CompletedTask, BuildConfig(maxRequests: 1));
+
+        for (int i = 0; i < 5; i++)
+        {
+            var ctx = BuildContext(path);
+            await limiter.InvokeAsync(ctx);
+            ctx.Response.StatusCode.Should().Be(200, $"{path} request {i + 1} should not be throttled");
+        }
+    }
+
+    [Fact]
+    public async Task InvokeAsync_SessionEndpoints_DoNotConsumeCredentialBudget()
+    {
+        var limiter = new RateLimitingMiddleware(_ => Task.CompletedTask, BuildConfig(maxRequests: 2));
+        const string ip = "10.0.0.51";
+
+        await limiter.InvokeAsync(BuildContext("/api/auth/oauth/google", ip));
+        await limiter.InvokeAsync(BuildContext("/api/auth/oauth/done", ip));
+        await limiter.InvokeAsync(BuildContext("/api/auth/refresh", ip));
+        await limiter.InvokeAsync(BuildContext("/api/auth/logout", ip));
+
+        var exchange = BuildContext("/api/auth/oauth/client/exchange", ip);
+        await limiter.InvokeAsync(exchange);
+        exchange.Response.StatusCode.Should().Be(200);
+    }
+
+    [Theory]
+    [InlineData("/api/auth/login")]
+    [InlineData("/api/auth/register")]
+    [InlineData("/api/auth/forgot-password")]
+    [InlineData("/api/auth/reset-password")]
+    [InlineData("/api/auth/validate-reset-token")]
+    [InlineData("/api/auth/oauth/client/exchange")]
+    [InlineData("/API/AUTH/LOGIN")]
+    [InlineData("/share/abc123")]
+    public async Task InvokeAsync_CredentialEndpoints_StillRateLimited(string path)
+    {
+        var limiter = new RateLimitingMiddleware(_ => Task.CompletedTask, BuildConfig(maxRequests: 1));
+
+        await limiter.InvokeAsync(BuildContext(path));
+        var blocked = BuildContext(path);
+        await limiter.InvokeAsync(blocked);
+
+        blocked.Response.StatusCode.Should().Be(429);
+    }
 }
