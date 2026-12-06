@@ -20,6 +20,15 @@ public sealed class Note
     public bool IsFavorite { get; private set; }
     public DateTime? FavoritedAt { get; private set; }
 
+    /// <summary>When the note was moved to the trash; null while it is live.</summary>
+    public DateTime? DeletedAt { get; private set; }
+
+    /// <summary>
+    /// Set when the note went to the trash together with its tab, so that
+    /// restoring the tab brings back exactly those notes.
+    /// </summary>
+    public Guid? DeletedWithTabId { get; private set; }
+
     private readonly List<Tag> _tags = new();
     public IReadOnlyCollection<Tag> Tags => _tags.AsReadOnly();
 
@@ -43,6 +52,23 @@ public sealed class Note
         Content = content;
         Language = language;
         CreatedAt = createdAt;
+    }
+
+    /// <summary>
+    /// Moves the note to the trash. A note that is already there keeps its
+    /// original deletion time and is not re-linked to its tab.
+    /// </summary>
+    public void MoveToTrash(DateTime now, bool deletedWithTab = false)
+    {
+        if (DeletedAt is not null) return;
+        DeletedAt = now;
+        DeletedWithTabId = deletedWithTab ? TabId : null;
+    }
+
+    public void Restore()
+    {
+        DeletedAt = null;
+        DeletedWithTabId = null;
     }
 
     public void Update(string title, string content)
