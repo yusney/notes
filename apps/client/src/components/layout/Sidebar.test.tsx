@@ -36,10 +36,10 @@ describe("Sidebar", () => {
   it("highlights the active tab with aria-current", () => {
     renderSidebar({ activeTabId: "t2" });
 
-    const backendBtn = screen.getByRole("button", { name: "Backend" });
+    const backendBtn = screen.getByRole("button", { name: /^Backend\b/ });
     expect(backendBtn).toHaveAttribute("aria-current", "true");
 
-    const frontendBtn = screen.getByRole("button", { name: "Frontend" });
+    const frontendBtn = screen.getByRole("button", { name: /^Frontend\b/ });
     expect(frontendBtn).not.toHaveAttribute("aria-current", "true");
   });
 
@@ -47,7 +47,7 @@ describe("Sidebar", () => {
     const onTabSelect = vi.fn();
     renderSidebar({ onTabSelect });
 
-    fireEvent.click(screen.getByRole("button", { name: "DevOps" }));
+    fireEvent.click(screen.getByRole("button", { name: /^DevOps\b/ }));
 
     expect(onTabSelect).toHaveBeenCalledWith("t3");
   });
@@ -81,5 +81,19 @@ describe("Sidebar", () => {
     expect(screen.getByTestId("tab-t1")).toBeInTheDocument();
     expect(screen.getByTestId("tab-t2")).toBeInTheDocument();
     expect(screen.getByTestId("tab-t3")).toBeInTheDocument();
+  });
+
+  it("shows each tab's note count next to its name", () => {
+    renderSidebar({
+      tabs: [
+        { ...mockTabs[0], noteCount: 12 },
+        { ...mockTabs[1], noteCount: 0 },
+        mockTabs[2],
+      ],
+    });
+
+    expect(screen.getByTestId("tab-t1-count")).toHaveTextContent("12");
+    expect(screen.getByTestId("tab-t2-count")).toHaveTextContent("0");
+    expect(screen.getByTestId("tab-t3-count")).toHaveTextContent("0");
   });
 });

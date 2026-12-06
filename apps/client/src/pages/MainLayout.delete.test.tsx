@@ -57,7 +57,10 @@ vi.mock("../stores/useAuthStore", () => ({ useAuthStore: vi.fn() }));
 vi.mock("../stores/useTagStore", () => {
   const state = { tags: [], fetchTags: vi.fn() };
   const hook = vi.fn(() => state);
-  Object.assign(hook, { getState: () => state });
+  Object.assign(hook, {
+    getState: () => state,
+    setState: (partial: Partial<typeof state>) => Object.assign(state, partial),
+  });
   return { useTagStore: hook };
 });
 

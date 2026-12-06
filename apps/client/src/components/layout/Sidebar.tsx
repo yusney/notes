@@ -112,13 +112,16 @@ function DroppableTab({
         type="button"
         onClick={() => onTabSelect(tab.id)}
         aria-current={isActive ? "true" : undefined}
-        className={`w-full px-3 py-2.5 text-left text-sm transition-colors ${
+        className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors ${
           isActive
             ? "bg-accent-subtle border-l-2 border-accent text-text-primary"
             : "text-text-secondary hover:bg-surface hover:text-text-primary"
         }`}
       >
-        {tab.name}
+        <span className="truncate">{tab.name}</span>{" "}
+        <span className="shrink-0 text-xs text-text-secondary" data-testid={`tab-${tab.id}-count`}>
+          {tab.noteCount ?? 0}
+        </span>
       </button>
     </li>
   );
