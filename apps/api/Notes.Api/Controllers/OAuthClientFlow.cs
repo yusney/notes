@@ -79,12 +79,13 @@ public sealed record OAuthClientFlow(int? LoopbackPort, string? CodeChallenge)
 
     /// <summary>
     /// Checks the PKCE verifier sent with the exchange. Flows started without a
-    /// challenge (older clients) accept any request.
+    /// challenge (older clients) only accept an exchange without a verifier, so
+    /// a PKCE client never accepts a code from a flow it did not start.
     /// </summary>
     public bool VerifierMatches(string? codeVerifier)
     {
         if (CodeChallenge is null)
-            return true;
+            return codeVerifier is null;
         if (codeVerifier is null || !CodeVerifierPattern.IsMatch(codeVerifier))
             return false;
 

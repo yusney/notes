@@ -15,6 +15,13 @@ function okExchange() {
   );
 }
 
+const VERIFIER_KEY = "oauth_pkce_verifier";
+
+/** Simulates a login this app started: startOAuth() stores a PKCE verifier. */
+function pendingLogin(verifier = "v".repeat(43)) {
+  localStorage.setItem(VERIFIER_KEY, verifier);
+}
+
 function exchangeCalls(fetchMock: ReturnType<typeof vi.fn>) {
   return fetchMock.mock.calls.filter(([url]) => String(url).endsWith(EXCHANGE_PATH));
 }
@@ -38,6 +45,8 @@ describe("useOAuthLogin deep-link callback", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    localStorage.clear();
+    pendingLogin();
     fetchMock = vi.fn(okExchange);
     vi.stubGlobal("fetch", fetchMock);
     loginWithOAuth.mockClear();
@@ -55,7 +64,7 @@ describe("useOAuthLogin deep-link callback", () => {
 
     await waitFor(() => expect(loginWithOAuth).toHaveBeenCalledWith("a", "r"));
     expect(exchangeCalls(fetchMock)).toHaveLength(1);
-    expect(JSON.parse(exchangeCalls(fetchMock)[0][1].body)).toEqual({ code: "abc" });
+    expect(JSON.parse(exchangeCalls(fetchMock)[0][1].body)).toEqual({ code: "abc", codeVerifier: "v".repeat(43) });
   });
 
   it("does not re-exchange the same code when the login page mounts again", async () => {
@@ -108,6 +117,7 @@ describe("useOAuthLogin deep-link callback", () => {
 
     emit(["notes://auth/callback?code=first"]);
     await waitFor(() => expect(loginWithOAuth).toHaveBeenCalledTimes(1));
+    pendingLogin();
     emit(["notes://auth/callback?code=second"]);
     await waitFor(() => expect(loginWithOAuth).toHaveBeenCalledTimes(2));
 
@@ -115,6 +125,20 @@ describe("useOAuthLogin deep-link callback", () => {
       "first",
       "second",
     ]);
+  });
+
+  it("ignores a callback when this app has no login in progress", async () => {
+    localStorage.clear();
+    const { useOAuthLogin, getCurrent } = await loadHook();
+    getCurrent.mockResolvedValue(["notes://auth/callback?code=injected"]);
+
+    const { result } = renderHook(() => useOAuthLogin());
+    await waitFor(() => expect(getCurrent).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(exchangeCalls(fetchMock)).toHaveLength(0);
+    expect(loginWithOAuth).not.toHaveBeenCalled();
+    expect(result.current.error).toBeNull();
   });
 });
 
@@ -212,11 +236,12 @@ describe("useOAuthLogin desktop loopback", () => {
       return Promise.resolve(vi.fn());
     });
 
+    pendingLogin();
     renderHook(() => useOAuthLogin());
     await waitFor(() => expect(listen).toHaveBeenCalledWith("oauth-loopback-callback", expect.any(Function)));
     deliver({ payload: "notes://auth/callback?code=loop" });
 
     await waitFor(() => expect(loginWithOAuth).toHaveBeenCalledWith("a", "r"));
-    expect(JSON.parse(exchangeCalls(fetchMock)[0][1].body)).toEqual({ code: "loop" });
+    expect(JSON.parse(exchangeCalls(fetchMock)[0][1].body)).toEqual({ code: "loop", codeVerifier: "v".repeat(43) });
   });
 });

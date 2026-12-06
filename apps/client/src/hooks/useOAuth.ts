@@ -93,6 +93,12 @@ export function useOAuthLogin() {
           handledCallbackCodes.add(code);
         }
 
+        // Only a login this app started is completed. A callback without a
+        // pending verifier was not requested here (e.g. a page firing a
+        // notes:// or loopback URL with someone else's code), so ignore it.
+        const codeVerifier = takePkceVerifier();
+        if (!codeVerifier) return;
+
         if (oauthError) {
           throw new Error(decodeURIComponent(oauthError));
         }
@@ -101,11 +107,10 @@ export function useOAuthLogin() {
           throw new Error("OAuth callback code is missing");
         }
 
-        const codeVerifier = takePkceVerifier();
         const response = await fetch(`${getApiBaseUrl()}/api/auth/oauth/client/exchange`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(codeVerifier ? { code, codeVerifier } : { code }),
+          body: JSON.stringify({ code, codeVerifier }),
         });
 
         if (!response.ok) {
