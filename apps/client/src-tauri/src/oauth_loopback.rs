@@ -57,11 +57,26 @@ pub fn callback_url_from_request_line(request_line: &str) -> Option<String> {
     })
 }
 
+/// Returns `url` when it is a web page the browser may be sent to after the
+/// callback: `https://`, or `http://` on localhost for development, with no
+/// characters that could break the `Location` header.
+pub fn safe_success_url(url: Option<&str>) -> Option<&str> {
+    let url = url?;
+    let local_dev = ["http://localhost", "http://127.0.0.1"].iter().any(|host| {
+        url.strip_prefix(host)
+            .is_some_and(|rest| rest.starts_with(':') || rest.starts_with('/'))
+    });
+    let web = url.starts_with("https://") || local_dev;
+    (web && !url.chars().any(|c| c.is_control() || c == ' ')).then_some(url)
+}
+
 /// Starts a one-shot callback listener on an ephemeral loopback port and
-/// returns the port. The listener stops after the first callback request or
+/// returns the port. Once the callback arrives the browser is redirected to
+/// `success_url` (the API's branded page), so the tab no longer shows the
+/// loopback URL that carried the one-time code. The listener stops after the first callback request or
 /// after [`LISTEN_TIMEOUT`]. Desktop only: on mobile it returns an error.
 #[tauri::command]
-pub fn start_oauth_loopback(app: AppHandle) -> Result<u16, String> {
+pub fn start_oauth_loopback(app: AppHandle, success_url: Option<String>) -> Result<u16, String> {
     // Mobile receives the callback through the registered deep link.
     if cfg!(mobile) {
         return Err("Loopback OAuth is only used on desktop".to_string());
@@ -71,7 +86,9 @@ pub fn start_oauth_loopback(app: AppHandle) -> Result<u16, String> {
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
 
     std::thread::spawn(move || {
-        if let Some(url) = wait_for_callback(&listener, Instant::now() + LISTEN_TIMEOUT) {
+        let success_url = safe_success_url(success_url.as_deref()).map(str::to_owned);
+        let deadline = Instant::now() + LISTEN_TIMEOUT;
+        if let Some(url) = wait_for_callback(&listener, deadline, success_url.as_deref()) {
             let _ = app.emit(CALLBACK_EVENT, url);
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
@@ -85,11 +102,15 @@ pub fn start_oauth_loopback(app: AppHandle) -> Result<u16, String> {
 
 /// Serves requests on a non-blocking `listener` until the OAuth callback
 /// arrives (returning its deep-link URL) or `deadline` passes.
-fn wait_for_callback(listener: &TcpListener, deadline: Instant) -> Option<String> {
+fn wait_for_callback(
+    listener: &TcpListener,
+    deadline: Instant,
+    success_url: Option<&str>,
+) -> Option<String> {
     while Instant::now() < deadline {
         match listener.accept() {
             Ok((stream, _)) => {
-                if let Some(url) = serve(stream) {
+                if let Some(url) = serve(stream, success_url) {
                     return Some(url);
                 }
             }
@@ -103,8 +124,9 @@ fn wait_for_callback(listener: &TcpListener, deadline: Instant) -> Option<String
 }
 
 /// Answers one HTTP request. Returns the callback URL when the request was
-/// the OAuth callback; any other request (e.g. `/favicon.ico`) gets a 404.
-fn serve(stream: TcpStream) -> Option<String> {
+/// the OAuth callback, answered with a redirect to `success_url` (or a local
+/// page when there is none); any other request (e.g. `/favicon.ico`) gets a 404.
+fn serve(stream: TcpStream, success_url: Option<&str>) -> Option<String> {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
@@ -116,13 +138,17 @@ fn serve(stream: TcpStream) -> Option<String> {
     }
 
     let url = callback_url_from_request_line(&request_line);
-    let response = match url {
-        Some(_) => format!(
+    let response = match (&url, success_url) {
+        (Some(_), Some(location)) => format!(
+            "HTTP/1.1 302 Found\r\nLocation: {location}\r\nReferrer-Policy: no-referrer\r\n\
+Cache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ),
+        (Some(_), None) => format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
 Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{SUCCESS_PAGE}",
             SUCCESS_PAGE.len()
         ),
-        None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        (None, _) => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             .to_string(),
     };
     let _ = (&stream).write_all(response.as_bytes());
@@ -133,7 +159,7 @@ Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{SUCCE
 #[cfg(test)]
 mod tests {
     use super::callback_url_from_request_line as parse;
-    use super::wait_for_callback;
+    use super::{safe_success_url, wait_for_callback};
     use std::io::{Read, Write};
     use std::net::{Ipv4Addr, TcpListener, TcpStream};
     use std::time::{Duration, Instant};
@@ -152,7 +178,7 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
-            wait_for_callback(&listener, Instant::now() + Duration::from_secs(10))
+            wait_for_callback(&listener, Instant::now() + Duration::from_secs(10), None)
         });
 
         assert!(get(port, "/favicon.ico").starts_with("HTTP/1.1 404"));
@@ -167,11 +193,52 @@ mod tests {
     }
 
     #[test]
+    fn redirects_the_callback_to_the_success_page_without_a_referrer() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            wait_for_callback(
+                &listener,
+                Instant::now() + Duration::from_secs(10),
+                Some("https://api.example.com/api/auth/oauth/done"),
+            )
+        });
+
+        let response = get(port, "/auth/callback?code=xyz");
+        assert!(response.starts_with("HTTP/1.1 302"));
+        assert!(response.contains("Location: https://api.example.com/api/auth/oauth/done\r\n"));
+        assert!(response.contains("Referrer-Policy: no-referrer"));
+        assert!(!response.contains("xyz"));
+        assert_eq!(
+            server.join().unwrap().as_deref(),
+            Some("notes://auth/callback?code=xyz")
+        );
+    }
+
+    #[test]
+    fn accepts_only_web_success_urls_without_line_breaks() {
+        assert_eq!(
+            safe_success_url(Some("https://api.example.com/api/auth/oauth/done")),
+            Some("https://api.example.com/api/auth/oauth/done")
+        );
+        assert_eq!(
+            safe_success_url(Some("http://localhost:8080/api/auth/oauth/done")),
+            Some("http://localhost:8080/api/auth/oauth/done")
+        );
+        assert_eq!(safe_success_url(Some("http://evil.example/x")), None);
+        assert_eq!(safe_success_url(Some("http://localhost.evil.example/x")), None);
+        assert_eq!(safe_success_url(Some("javascript:alert(1)")), None);
+        assert_eq!(safe_success_url(Some("https://a.example/\r\nSet-Cookie: x=1")), None);
+        assert_eq!(safe_success_url(None), None);
+    }
+
+    #[test]
     fn gives_up_after_the_deadline() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         assert_eq!(
-            wait_for_callback(&listener, Instant::now() + Duration::from_millis(200)),
+            wait_for_callback(&listener, Instant::now() + Duration::from_millis(200), None),
             None
         );
     }

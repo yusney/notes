@@ -179,7 +179,9 @@ describe("useOAuthLogin desktop loopback", () => {
     const { result } = renderHook(() => useOAuthLogin());
     await act(() => result.current.startOAuth("google"));
 
-    expect(invoke).toHaveBeenCalledWith("start_oauth_loopback");
+    expect(invoke).toHaveBeenCalledWith("start_oauth_loopback", {
+      successUrl: expect.stringMatching(/\/api\/auth\/oauth\/done$/),
+    });
     const opened = new URL(openUrl.mock.calls[0][0]);
     expect(opened.pathname).toBe("/api/auth/oauth/google");
     expect(opened.searchParams.get("redirect_port")).toBe("49152");
