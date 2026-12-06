@@ -120,4 +120,51 @@ describe("useNoteStore local drafts", () => {
 
     expect(vi.mocked(invoke)).not.toHaveBeenCalledWith("save_note_drafts", expect.anything());
   });
+
+  it("a late failure of an older save does not leave a stale draft behind a newer save", async () => {
+    let failFirst!: (reason: unknown) => void;
+    global.fetch = vi.fn()
+      .mockImplementationOnce(() => new Promise((_, reject) => { failFirst = reject; }))
+      .mockResolvedValueOnce(ok(null, 204))
+      .mockResolvedValueOnce(ok(NOTE));
+
+    const older = useNoteStore.getState().updateNote("n1", { title: "viejo", content: "<p>viejo</p>" });
+    const newer = useNoteStore.getState().updateNote("n1", { title: "nuevo", content: "<p>nuevo</p>" });
+    await vi.waitFor(() => expect(failFirst).toBeTypeOf("function"));
+    failFirst(new TypeError("timeout"));
+
+    await expect(older).rejects.toThrow();
+    await newer;
+
+    expect(storedDrafts().n1).toBeUndefined();
+  });
+
+  it("syncDrafts pushes the draft that is current when its turn comes, not an older snapshot", async () => {
+    vault = JSON.stringify({ n1: { title: "viejo", content: "<p>viejo</p>", tagNames: [], savedAt: "1" } });
+    const fetchMock = vi.fn((_url: RequestInfo | URL, init?: RequestInit) =>
+      Promise.resolve(init?.method === "PUT" ? ok(null, 204) : ok(NOTE)));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    // A save of the same note is queued before the sync gets to it and
+    // succeeds: the draft is gone, so the sync must not push the old text.
+    const save = useNoteStore.getState().updateNote("n1", { title: "nuevo", content: "<p>nuevo</p>" });
+    const sync = useNoteStore.getState().syncDrafts();
+    await Promise.all([save, sync]);
+
+    const bodies = fetchMock.mock.calls
+      .filter(([, init]) => init?.method === "PUT")
+      .map(([, init]) => JSON.parse(String(init?.body)).title);
+    expect(bodies).toEqual(["nuevo"]);
+    expect(storedDrafts()).toEqual({});
+  });
+
+  it("syncDrafts reports how many drafts reached the API", async () => {
+    vault = JSON.stringify({
+      n1: { title: "Uno", content: "<p>1</p>", tagNames: [], savedAt: "" },
+      n2: { title: "Dos", content: "<p>2</p>", tagNames: [], savedAt: "" },
+    });
+    global.fetch = vi.fn().mockResolvedValueOnce(ok(null, 204)).mockRejectedValueOnce(new TypeError("offline"));
+
+    await expect(useNoteStore.getState().syncDrafts()).resolves.toBe(1);
+  });
 });

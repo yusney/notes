@@ -67,6 +67,11 @@ export function loadDrafts(): Promise<NoteDrafts> {
   return enqueue(readDrafts);
 }
 
+/** The current draft of one note, or `undefined` when there is none. */
+export function loadDraft(noteId: string): Promise<NoteDraft | undefined> {
+  return enqueue(async () => (await readDrafts())[noteId]);
+}
+
 /** Removes every draft (explicit logout: the next user must not see them). */
 export function clearDrafts(): Promise<void> {
   return enqueue(async () => {

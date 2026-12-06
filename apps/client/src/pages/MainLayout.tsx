@@ -118,9 +118,14 @@ export function MainLayout() {
         sortBy: prefs.sortBy ?? "creation",
         sortOrder: prefs.sortOrder ?? "desc",
       });
-      // Push edits whose save failed last time (kept as local drafts)
-      // before fetching, so the list shows them. Never blocks the load.
-      await useNoteStore.getState().syncDrafts().catch(() => undefined);
+      // Push edits whose save failed last time (kept as local drafts) in
+      // the background: a slow connection must not hold up the load. When
+      // any draft reached the API, reload the list so it shows them.
+      void useNoteStore.getState().syncDrafts()
+        .then((pushed) => {
+          if (pushed > 0) void useNoteStore.getState().fetchNotes();
+        })
+        .catch(() => undefined);
       // Now fetch with correct sort preferences
       // fetchTabs and fetchTags are independent — run in parallel
       await Promise.all([
