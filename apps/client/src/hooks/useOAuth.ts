@@ -40,6 +40,12 @@ const handledCallbackCodes = new Set<string>();
  */
 export const OAUTH_CALLBACK_URL_PREFIX = "notes://auth/callback";
 
+/**
+ * Branded API page the browser is sent to after a desktop login
+ * (`OAuthClientFlow.SuccessPagePath`). Pinned by `oauthCallbackContract.test.ts`.
+ */
+export const OAUTH_SUCCESS_PAGE_PATH = "/api/auth/oauth/done";
+
 /** Emitted by the Rust loopback listener (`oauth_loopback::CALLBACK_EVENT`). */
 export const OAUTH_LOOPBACK_EVENT = "oauth-loopback-callback";
 
@@ -156,7 +162,9 @@ export function useOAuthLogin() {
       const params = new URLSearchParams();
 
       try {
-        const port = await invoke<number>("start_oauth_loopback");
+        const port = await invoke<number>("start_oauth_loopback", {
+          successUrl: `${getApiBaseUrl()}${OAUTH_SUCCESS_PAGE_PATH}`,
+        });
         params.set("redirect_port", String(port));
       } catch {
         // Mobile: the callback arrives through the notes:// deep link.

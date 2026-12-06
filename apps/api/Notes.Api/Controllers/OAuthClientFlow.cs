@@ -22,6 +22,44 @@ public sealed record OAuthClientFlow(int? LoopbackPort, string? CodeChallenge)
     public const string DeepLinkProtocol = "notes";
     public const string CallbackPath = "auth/callback";
 
+    /// <summary>Path of the page desktop logins end on (see <c>AuthController.OAuthDone</c>).</summary>
+    public const string SuccessPagePath = "/api/auth/oauth/done";
+
+    /// <summary>Static, script-free page shown in the browser after a desktop login.</summary>
+    public const string SuccessPageHtml = """
+        <!doctype html>
+        <html lang="es">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Notes · Sesión iniciada</title>
+          <style>
+            html, body { height: 100%; margin: 0; }
+            body {
+              display: flex; align-items: center; justify-content: center;
+              background: #1a1a1a; color: #e8e2d9;
+              font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+            }
+            .card {
+              border: 1px solid #4a3f33; background: #222; padding: 2.5rem 3rem;
+              max-width: 26rem; text-align: center;
+            }
+            .brand { font-size: 1.6rem; font-weight: 700; margin: 0 0 1.5rem; }
+            .brand span { color: #ff8c00; margin-right: .4rem; }
+            h1 { font-size: 1.15rem; margin: 0 0 .75rem; }
+            p { color: #a89f94; margin: 0; line-height: 1.5; }
+          </style>
+        </head>
+        <body>
+          <main class="card">
+            <div class="brand"><span>&gt;_</span>Notes</div>
+            <h1>Sesión iniciada</h1>
+            <p>Ya puedes volver a Notes. Esta pestaña se puede cerrar.</p>
+          </main>
+        </body>
+        </html>
+        """;
+
     /// <summary>Lowest accepted loopback port: never a privileged one.</summary>
     public const int MinLoopbackPort = 1024;
     public const int MaxLoopbackPort = 65535;

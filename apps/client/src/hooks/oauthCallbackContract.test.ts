@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { OAUTH_CALLBACK_URL_PREFIX, OAUTH_LOOPBACK_EVENT } from "./useOAuth";
+import { OAUTH_CALLBACK_URL_PREFIX, OAUTH_LOOPBACK_EVENT, OAUTH_SUCCESS_PAGE_PATH } from "./useOAuth";
 
 // Cross-app contract for the OAuth deep-link callback. Three places must agree
 // on the same `scheme://host/path`, or mobile login silently hangs:
@@ -36,6 +36,14 @@ describe("OAuth callback deep-link contract", () => {
     expect(loopbackPath).toBe(`/${apiPath}`);
     expect(deepLink).toBe(OAUTH_CALLBACK_URL_PREFIX);
     expect(event).toBe(OAUTH_LOOPBACK_EVENT);
+  });
+
+  it("sends the browser to the API success page", () => {
+    const pagePath = apiFlow.match(/const string SuccessPagePath = "([^"]+)";/)?.[1];
+    const controller = readRepoFile("apps/api/Notes.Api/Controllers/AuthController.cs");
+
+    expect(pagePath).toBe(OAUTH_SUCCESS_PAGE_PATH);
+    expect(controller).toContain(`[HttpGet("${pagePath?.replace("/api/auth/", "")}")]`);
   });
 
   it("is registered for mobile in tauri.conf.json", () => {

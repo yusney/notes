@@ -214,6 +214,20 @@ public class AuthController : ControllerBase
         return await HandleOAuthCallback(provider, code, state, error, AuthProvider.GitHub, ct);
     }
 
+    // GET /api/auth/oauth/done
+    // Where the desktop loopback listener sends the browser once it has the
+    // callback, so the tab shows a branded page on this domain instead of the
+    // http://127.0.0.1 URL that carried the one-time code.
+    [AllowAnonymous]
+    [HttpGet("oauth/done")]
+    public ContentResult OAuthDone()
+    {
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+        Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+        return Content(OAuthClientFlow.SuccessPageHtml, "text/html; charset=utf-8");
+    }
+
     // POST /api/auth/oauth/client/exchange
     [AllowAnonymous]
     [HttpPost("oauth/client/exchange")]
