@@ -42,7 +42,7 @@ public class RestoreFromTrashCommandHandler : IRequestHandler<RestoreFromTrashCo
             .Where(t => tabIds.Contains(t.Id));
         foreach (var tab in trashedTabs)
         {
-            foreach (var note in await _trash.GetNotesDeletedWithTabAsync(tab.Id, ct))
+            foreach (var note in await _trash.GetNotesDeletedWithTabAsync(request.UserId, tab.Id, ct))
                 note.Restore();
             RestoreTab(tab, liveNames);
         }
@@ -60,7 +60,7 @@ public class RestoreFromTrashCommandHandler : IRequestHandler<RestoreFromTrashCo
 
             // The tab comes back with only the marked notes; the rest of the
             // notes deleted with it stay in the trash on their own.
-            foreach (var sibling in await _trash.GetNotesDeletedWithTabAsync(tab.Id, ct))
+            foreach (var sibling in await _trash.GetNotesDeletedWithTabAsync(request.UserId, tab.Id, ct))
                 if (!noteIds.Contains(sibling.Id)) sibling.DetachFromTrashedTab();
             RestoreTab(tab, liveNames);
         }

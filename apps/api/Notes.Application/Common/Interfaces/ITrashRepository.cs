@@ -18,7 +18,7 @@ public interface ITrashRepository
     Task<List<Tab>> GetTabsAsync(Guid userId, IReadOnlyCollection<Guid> ids, CancellationToken ct = default);
 
     /// <summary>Trashed notes that went to the trash together with the tab.</summary>
-    Task<List<Note>> GetNotesDeletedWithTabAsync(Guid tabId, CancellationToken ct = default);
+    Task<List<Note>> GetNotesDeletedWithTabAsync(Guid userId, Guid tabId, CancellationToken ct = default);
 
     /// <summary>Every note of the tab, live or trashed.</summary>
     Task<List<Note>> GetAllNotesOfTabAsync(Guid tabId, CancellationToken ct = default);

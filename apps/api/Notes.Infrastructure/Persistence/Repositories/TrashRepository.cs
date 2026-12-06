@@ -22,8 +22,8 @@ public sealed class TrashRepository : ITrashRepository
     public Task<List<Tab>> GetTabsAsync(Guid userId, IReadOnlyCollection<Guid> ids, CancellationToken ct = default)
         => AllTabs.Where(t => t.UserId == userId && ids.Contains(t.Id)).ToListAsync(ct);
 
-    public Task<List<Note>> GetNotesDeletedWithTabAsync(Guid tabId, CancellationToken ct = default)
-        => AllNotes.Where(n => n.DeletedWithTabId == tabId && n.DeletedAt != null).ToListAsync(ct);
+    public Task<List<Note>> GetNotesDeletedWithTabAsync(Guid userId, Guid tabId, CancellationToken ct = default)
+        => AllNotes.Where(n => n.UserId == userId && n.DeletedWithTabId == tabId && n.DeletedAt != null).ToListAsync(ct);
 
     public Task<List<Note>> GetAllNotesOfTabAsync(Guid tabId, CancellationToken ct = default)
         => AllNotes.Where(n => n.TabId == tabId).ToListAsync(ct);
