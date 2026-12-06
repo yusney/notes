@@ -5,6 +5,7 @@ use std::sync::{
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_stronghold::stronghold::Stronghold;
 
+mod oauth_loopback;
 mod vault;
 mod vault_key;
 
@@ -115,7 +116,8 @@ pub fn run() {
             load_token,
             delete_token,
             hide_to_tray,
-            exit_app
+            exit_app,
+            oauth_loopback::start_oauth_loopback
         ])
         .setup(move |app| {
             // Stronghold vault is lazily initialised by `get_stronghold()` on

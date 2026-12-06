@@ -1,11 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { OAUTH_CALLBACK_URL_PREFIX } from "./useOAuth";
+import { OAUTH_CALLBACK_URL_PREFIX, OAUTH_LOOPBACK_EVENT } from "./useOAuth";
 
 // Cross-app contract for the OAuth deep-link callback. Three places must agree
 // on the same `scheme://host/path`, or mobile login silently hangs:
-//   1. the API redirect (AuthController.BuildOAuthRedirectUrl),
+//   1. the API redirect (OAuthClientFlow.BuildRedirectUrl),
 //   2. the client handler prefix (useOAuth.ts),
 //   3. the mobile deep-link registration (tauri.conf.json), which generates the
 //      Android intent-filter and gates which URLs the plugin forwards to JS.
@@ -18,12 +18,24 @@ function readRepoFile(path: string) {
 describe("OAuth callback deep-link contract", () => {
   const callback = new URL(OAUTH_CALLBACK_URL_PREFIX);
 
-  it("matches the URL the API redirects to", () => {
-    const controller = readRepoFile("apps/api/Notes.Api/Controllers/AuthController.cs");
-    const protocol = controller.match(/var protocol = "([^"]+)";/)?.[1];
-    const path = controller.match(/var path = "([^"]+)";/)?.[1];
+  const apiFlow = readRepoFile("apps/api/Notes.Api/Controllers/OAuthClientFlow.cs");
+  const apiPath = apiFlow.match(/const string CallbackPath = "([^"]+)";/)?.[1];
 
-    expect(`${protocol}://${path}`).toBe(OAUTH_CALLBACK_URL_PREFIX);
+  it("matches the URL the API redirects to", () => {
+    const protocol = apiFlow.match(/const string DeepLinkProtocol = "([^"]+)";/)?.[1];
+
+    expect(`${protocol}://${apiPath}`).toBe(OAUTH_CALLBACK_URL_PREFIX);
+  });
+
+  it("matches the desktop loopback listener", () => {
+    const listener = readRepoFile("apps/client/src-tauri/src/oauth_loopback.rs");
+    const loopbackPath = listener.match(/const CALLBACK_PATH: &str = "([^"]+)";/)?.[1];
+    const deepLink = listener.match(/const DEEP_LINK_CALLBACK: &str = "([^"]+)";/)?.[1];
+    const event = listener.match(/pub const CALLBACK_EVENT: &str = "([^"]+)";/)?.[1];
+
+    expect(loopbackPath).toBe(`/${apiPath}`);
+    expect(deepLink).toBe(OAUTH_CALLBACK_URL_PREFIX);
+    expect(event).toBe(OAUTH_LOOPBACK_EVENT);
   });
 
   it("is registered for mobile in tauri.conf.json", () => {

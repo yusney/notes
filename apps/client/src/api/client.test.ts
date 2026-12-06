@@ -375,7 +375,8 @@ describe("ApiClient", () => {
       await result.current.startOAuth("google");
 
       const { openUrl } = await import("@tauri-apps/plugin-opener");
-      expect(openUrl).toHaveBeenCalledWith(`${RUNTIME_URL}/api/auth/oauth/google`);
+      const [opened] = vi.mocked(openUrl).mock.calls[0];
+      expect(String(opened).startsWith(`${RUNTIME_URL}/api/auth/oauth/google?`)).toBe(true);
     });
 
     it("6/6 — ShareDialog share URL uses the runtime URL", async () => {

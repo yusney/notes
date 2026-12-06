@@ -153,9 +153,17 @@ public class AuthController : ControllerBase
     // GET /api/auth/oauth/google
     [AllowAnonymous]
     [HttpGet("oauth/google")]
-    public IActionResult GoogleLogin([FromKeyedServices("google")] IOAuthProvider provider)
+    public IActionResult GoogleLogin(
+        [FromKeyedServices("google")] IOAuthProvider provider,
+        [FromQuery(Name = "redirect_port")] int? redirectPort,
+        [FromQuery(Name = "code_challenge")] string? codeChallenge,
+        [FromQuery(Name = "code_challenge_method")] string? codeChallengeMethod)
     {
-        var state = CreateOAuthState();
+        var invalid = OAuthClientFlow.TryCreate(redirectPort, codeChallenge, codeChallengeMethod, out var flow);
+        if (invalid is not null)
+            return BadRequest(new { errors = new[] { invalid } });
+
+        var state = CreateOAuthState(flow);
         var redirectUri = BuildCallbackUri("google");
         var authUrl = provider.BuildAuthorizationUrl(state, redirectUri);
         return Redirect(authUrl);
@@ -177,9 +185,17 @@ public class AuthController : ControllerBase
     // GET /api/auth/oauth/github
     [AllowAnonymous]
     [HttpGet("oauth/github")]
-    public IActionResult GitHubLogin([FromKeyedServices("github")] IOAuthProvider provider)
+    public IActionResult GitHubLogin(
+        [FromKeyedServices("github")] IOAuthProvider provider,
+        [FromQuery(Name = "redirect_port")] int? redirectPort,
+        [FromQuery(Name = "code_challenge")] string? codeChallenge,
+        [FromQuery(Name = "code_challenge_method")] string? codeChallengeMethod)
     {
-        var state = CreateOAuthState();
+        var invalid = OAuthClientFlow.TryCreate(redirectPort, codeChallenge, codeChallengeMethod, out var flow);
+        if (invalid is not null)
+            return BadRequest(new { errors = new[] { invalid } });
+
+        var state = CreateOAuthState(flow);
         var redirectUri = BuildCallbackUri("github");
         var authUrl = provider.BuildAuthorizationUrl(state, redirectUri);
         return Redirect(authUrl);
@@ -207,14 +223,19 @@ public class AuthController : ControllerBase
             return BadRequest(new { errors = new[] { "Code is required." } });
 
         var cacheKey = BuildOAuthClientCodeCacheKey(request.Code);
-        if (!_cache.TryGetValue<TokenPairDto>(cacheKey, out var tokenPair) || tokenPair is null)
+        if (!_cache.TryGetValue<OAuthClientCode>(cacheKey, out var entry) || entry is null)
             return Unauthorized(new { errors = new[] { "Invalid or expired OAuth code." } });
 
+        // Single use, even when the verifier is wrong: no retries against a code.
         _cache.Remove(cacheKey);
+
+        if (!entry.Flow.VerifierMatches(request.CodeVerifier))
+            return Unauthorized(new { errors = new[] { "Invalid or expired OAuth code." } });
+
         return Ok(new
         {
-            accessToken = tokenPair.AccessToken,
-            refreshToken = tokenPair.RefreshToken
+            accessToken = entry.Tokens.AccessToken,
+            refreshToken = entry.Tokens.RefreshToken
         });
     }
 
@@ -228,16 +249,19 @@ public class AuthController : ControllerBase
         AuthProvider authProvider,
         CancellationToken ct)
     {
+        // The state carries where this client listens for the result. Without a
+        // valid state there is no trusted target, so fall back to the deep link.
+        var flow = ConsumeOAuthState(state);
+
         if (!string.IsNullOrEmpty(error) || string.IsNullOrEmpty(code))
         {
-            // For installed clients, redirect with error to custom protocol
-            var errorUrl = BuildOAuthRedirectUrl(null, error ?? "Authorization code missing.");
+            var errorUrl = (flow ?? DeepLinkFlow).BuildRedirectUrl(null, error ?? "Authorization code missing.");
             return Redirect(errorUrl);
         }
 
-        if (!ValidateAndConsumeOAuthState(state))
+        if (flow is null)
         {
-            var errorUrl = BuildOAuthRedirectUrl(null, "Invalid OAuth state.");
+            var errorUrl = DeepLinkFlow.BuildRedirectUrl(null, "Invalid OAuth state.");
             return Redirect(errorUrl);
         }
 
@@ -251,7 +275,7 @@ public class AuthController : ControllerBase
         }
         catch (Exception ex)
         {
-            var errorUrl = BuildOAuthRedirectUrl(null, $"OAuth exchange failed: {ex.Message}");
+            var errorUrl = flow.BuildRedirectUrl(null, $"OAuth exchange failed: {ex.Message}");
             return Redirect(errorUrl);
         }
 
@@ -265,59 +289,48 @@ public class AuthController : ControllerBase
 
         if (!result.IsSuccess)
         {
-            var errorUrl = BuildOAuthRedirectUrl(null, string.Join(", ", result.Errors));
+            var errorUrl = flow.BuildRedirectUrl(null, string.Join(", ", result.Errors));
             return Redirect(errorUrl);
         }
 
-        // Never put bearer tokens in a custom protocol URL. The installed client
+        // Never put bearer tokens in a redirect URL. The installed client
         // receives a short-lived one-time code and exchanges it over HTTPS.
-        var clientCode = CreateOAuthClientCode(result.Value!);
-        var successUrl = BuildOAuthRedirectUrl(clientCode, null);
+        var clientCode = CreateOAuthClientCode(result.Value!, flow);
+        var successUrl = flow.BuildRedirectUrl(clientCode, null);
         return Redirect(successUrl);
     }
 
-    private string BuildOAuthRedirectUrl(string? code, string? error)
-    {
-        // Custom protocol for the installed Tauri client
-        var protocol = "notes";
-        var path = "auth/callback";
+    private static readonly OAuthClientFlow DeepLinkFlow = new(null, null);
 
-        var query = new List<string>();
-        if (!string.IsNullOrEmpty(code))
-            query.Add($"code={Uri.EscapeDataString(code)}");
-        if (!string.IsNullOrEmpty(error))
-            query.Add($"error={Uri.EscapeDataString(error)}");
-
-        var queryString = query.Count > 0 ? $"?{string.Join("&", query)}" : "";
-        return $"{protocol}://{path}{queryString}";
-    }
-
-    private string CreateOAuthState()
+    private string CreateOAuthState(OAuthClientFlow flow)
     {
         var state = CreateSecureToken();
-        _cache.Set(BuildOAuthStateCacheKey(state), true, TimeSpan.FromMinutes(10));
+        _cache.Set(BuildOAuthStateCacheKey(state), flow, TimeSpan.FromMinutes(10));
         return state;
     }
 
-    private bool ValidateAndConsumeOAuthState(string? state)
+    /// <summary>Returns the flow bound to a valid state and consumes it; <c>null</c> otherwise.</summary>
+    private OAuthClientFlow? ConsumeOAuthState(string? state)
     {
         if (string.IsNullOrWhiteSpace(state))
-            return false;
+            return null;
 
         var cacheKey = BuildOAuthStateCacheKey(state);
-        if (!_cache.TryGetValue<bool>(cacheKey, out _))
-            return false;
+        if (!_cache.TryGetValue<OAuthClientFlow>(cacheKey, out var flow) || flow is null)
+            return null;
 
         _cache.Remove(cacheKey);
-        return true;
+        return flow;
     }
 
-    private string CreateOAuthClientCode(TokenPairDto tokenPair)
+    private string CreateOAuthClientCode(TokenPairDto tokenPair, OAuthClientFlow flow)
     {
         var code = CreateSecureToken();
-        _cache.Set(BuildOAuthClientCodeCacheKey(code), tokenPair, TimeSpan.FromMinutes(2));
+        _cache.Set(BuildOAuthClientCodeCacheKey(code), new OAuthClientCode(tokenPair, flow), TimeSpan.FromMinutes(2));
         return code;
     }
+
+    private sealed record OAuthClientCode(TokenPairDto Tokens, OAuthClientFlow Flow);
 
     private static string CreateSecureToken()
     {
@@ -352,6 +365,6 @@ public class AuthController : ControllerBase
 public record RegisterRequest(string Email, string Password, string DisplayName);
 public record LoginRequest(string Email, string Password);
 public record RefreshRequest(string Token);
-public record OAuthClientExchangeRequest(string Code);
+public record OAuthClientExchangeRequest(string Code, string? CodeVerifier = null);
 public record ForgotPasswordRequest(string Email);
 public record ResetPasswordRequest(string Token, string NewPassword);
