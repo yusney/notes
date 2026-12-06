@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 
 const loginWithOAuth = vi.fn(() => Promise.resolve());
 
@@ -115,5 +115,108 @@ describe("useOAuthLogin deep-link callback", () => {
       "first",
       "second",
     ]);
+  });
+});
+
+describe("useOAuthLogin desktop loopback", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    localStorage.clear();
+    fetchMock = vi.fn(okExchange);
+    vi.stubGlobal("fetch", fetchMock);
+    loginWithOAuth.mockClear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function loadLoopbackHook() {
+    const hook = await loadHook();
+    const core = await import("@tauri-apps/api/core");
+    const event = await import("@tauri-apps/api/event");
+    const opener = await import("@tauri-apps/plugin-opener");
+    const invoke = vi.mocked(core.invoke);
+    const listen = vi.mocked(event.listen);
+    const openUrl = vi.mocked(opener.openUrl);
+    invoke.mockReset();
+    listen.mockReset();
+    listen.mockResolvedValue(vi.fn());
+    openUrl.mockReset();
+    openUrl.mockResolvedValue(undefined);
+    return { ...hook, invoke, listen, openUrl };
+  }
+
+  it("starts the loopback listener and passes its port to the API", async () => {
+    const { useOAuthLogin, invoke, openUrl } = await loadLoopbackHook();
+    invoke.mockResolvedValue(49152);
+
+    const { result } = renderHook(() => useOAuthLogin());
+    await act(() => result.current.startOAuth("google"));
+
+    expect(invoke).toHaveBeenCalledWith("start_oauth_loopback");
+    const opened = new URL(openUrl.mock.calls[0][0]);
+    expect(opened.pathname).toBe("/api/auth/oauth/google");
+    expect(opened.searchParams.get("redirect_port")).toBe("49152");
+  });
+
+  it("sends a PKCE challenge and exchanges the code with its verifier", async () => {
+    const { useOAuthLogin, invoke, openUrl, onOpenUrl } = await loadLoopbackHook();
+    invoke.mockResolvedValue(49152);
+    let emit: (urls: string[]) => void = () => {};
+    onOpenUrl.mockImplementation((handler) => {
+      emit = handler;
+      return Promise.resolve(vi.fn());
+    });
+
+    const { result } = renderHook(() => useOAuthLogin());
+    await act(() => result.current.startOAuth("google"));
+    const opened = new URL(openUrl.mock.calls[0][0]);
+    expect(opened.searchParams.get("code_challenge_method")).toBe("S256");
+    const challenge = opened.searchParams.get("code_challenge");
+
+    emit(["notes://auth/callback?code=pkce"]);
+    await waitFor(() => expect(loginWithOAuth).toHaveBeenCalledTimes(1));
+
+    const { code, codeVerifier } = JSON.parse(exchangeCalls(fetchMock)[0][1].body);
+    expect(code).toBe("pkce");
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(codeVerifier));
+    const expected = Buffer.from(digest).toString("base64url");
+    expect(challenge).toBe(expected);
+    // The verifier is single use.
+    expect(localStorage.getItem("oauth_pkce_verifier")).toBeNull();
+  });
+
+  it("falls back to the deep-link flow when the listener is unavailable (mobile)", async () => {
+    const { useOAuthLogin, invoke, openUrl } = await loadLoopbackHook();
+    invoke.mockRejectedValue("Loopback OAuth is only used on desktop");
+
+    const { result } = renderHook(() => useOAuthLogin());
+    await act(() => result.current.startOAuth("github"));
+
+    const opened = new URL(openUrl.mock.calls[0][0]);
+    expect(opened.pathname).toBe("/api/auth/oauth/github");
+    expect(opened.searchParams.has("redirect_port")).toBe(false);
+    expect(opened.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("exchanges a code delivered by the loopback callback event", async () => {
+    const { useOAuthLogin, listen } = await loadLoopbackHook();
+    let deliver: (event: { payload: string }) => void = () => {};
+    listen.mockImplementation((name, handler) => {
+      if (name === "oauth-loopback-callback") {
+        deliver = handler as unknown as typeof deliver;
+      }
+      return Promise.resolve(vi.fn());
+    });
+
+    renderHook(() => useOAuthLogin());
+    await waitFor(() => expect(listen).toHaveBeenCalledWith("oauth-loopback-callback", expect.any(Function)));
+    deliver({ payload: "notes://auth/callback?code=loop" });
+
+    await waitFor(() => expect(loginWithOAuth).toHaveBeenCalledWith("a", "r"));
+    expect(JSON.parse(exchangeCalls(fetchMock)[0][1].body)).toEqual({ code: "loop" });
   });
 });

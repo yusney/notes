@@ -1,18 +1,26 @@
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useAuthStore } from "../stores/useAuthStore";
 import { getApiBaseUrl } from "../api/client";
 
 /**
- * Handles OAuth login via the OS browser + deep link callback.
+ * Handles OAuth login via the OS browser.
  *
  * Flow:
- *   1. openUrl() → OS browser → Google → backend
- *   2. Backend redirects to notes://auth/callback?code=...
- *   3. OS routes the custom scheme to the app
- *   4. Tauri deep-link plugin delivers the URL to this hook
- *   5. This hook exchanges the one-time code over HTTPS and calls loginWithOAuth()
+ *   1. Desktop starts a one-shot loopback listener (`start_oauth_loopback`);
+ *      on mobile that command fails and the deep link is used instead.
+ *   2. openUrl() → OS browser → Google → backend, with a PKCE challenge
+ *   3. Backend redirects to http://127.0.0.1:<port>/auth/callback?code=...
+ *      (desktop) or notes://auth/callback?code=... (mobile)
+ *   4. The loopback event or the deep-link plugin delivers the callback URL
+ *   5. This hook exchanges the one-time code plus the PKCE verifier over HTTPS
+ *      and calls loginWithOAuth()
+ *
+ * Desktop avoids the custom scheme because browsers do not reliably hand a
+ * server redirect to `notes://` over to the OS (Chrome on Linux drops it).
  */
 
 /**
@@ -31,6 +39,34 @@ const handledCallbackCodes = new Set<string>();
  * Pinned by `oauthCallbackContract.test.ts`.
  */
 export const OAUTH_CALLBACK_URL_PREFIX = "notes://auth/callback";
+
+/** Emitted by the Rust loopback listener (`oauth_loopback::CALLBACK_EVENT`). */
+export const OAUTH_LOOPBACK_EVENT = "oauth-loopback-callback";
+
+/**
+ * PKCE verifier of the login in progress (RFC 7636). Kept in localStorage so a
+ * mobile app recreated while the browser was open can still finish the login;
+ * removed as soon as a callback uses it.
+ */
+const PKCE_VERIFIER_KEY = "oauth_pkce_verifier";
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function createPkcePair(): Promise<{ verifier: string; challenge: string }> {
+  const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return { verifier, challenge: base64Url(new Uint8Array(digest)) };
+}
+
+function takePkceVerifier(): string | null {
+  const verifier = localStorage.getItem(PKCE_VERIFIER_KEY);
+  localStorage.removeItem(PKCE_VERIFIER_KEY);
+  return verifier;
+}
 
 export function useOAuthLogin() {
   const { loginWithOAuth } = useAuthStore();
@@ -65,10 +101,11 @@ export function useOAuthLogin() {
           throw new Error("OAuth callback code is missing");
         }
 
+        const codeVerifier = takePkceVerifier();
         const response = await fetch(`${getApiBaseUrl()}/api/auth/oauth/client/exchange`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code }),
+          body: JSON.stringify(codeVerifier ? { code, codeVerifier } : { code }),
         });
 
         if (!response.ok) {
@@ -99,9 +136,11 @@ export function useOAuthLogin() {
     });
 
     const unlisten = onOpenUrl(handleUrls);
+    const unlistenLoopback = listen<string>(OAUTH_LOOPBACK_EVENT, (event) => handleUrls([event.payload]));
 
     return () => {
       unlisten.then((fn) => fn());
+      unlistenLoopback.then((fn) => fn());
     };
   }, [loginWithOAuth]);
 
@@ -109,7 +148,21 @@ export function useOAuthLogin() {
     setIsLoading(true);
     setError(null);
     try {
-      await openUrl(`${getApiBaseUrl()}/api/auth/oauth/${provider}`);
+      const params = new URLSearchParams();
+
+      try {
+        const port = await invoke<number>("start_oauth_loopback");
+        params.set("redirect_port", String(port));
+      } catch {
+        // Mobile: the callback arrives through the notes:// deep link.
+      }
+
+      const { verifier, challenge } = await createPkcePair();
+      localStorage.setItem(PKCE_VERIFIER_KEY, verifier);
+      params.set("code_challenge", challenge);
+      params.set("code_challenge_method", "S256");
+
+      await openUrl(`${getApiBaseUrl()}/api/auth/oauth/${provider}?${params}`);
     } catch (err) {
       console.error("[OAuth] Failed to open browser:", err);
       setError("No se pudo abrir el navegador");
