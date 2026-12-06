@@ -99,7 +99,7 @@ jobs:
         with:
           projectPath: apps/client
           tagName: ${{ github.ref_name }}
-          releaseName: "${{ github.ref_name }}"
+          releaseName: "Notes ${{ github.ref_name }}"
           releaseBody: "See the release notes below."
           releaseDraft: true
           prerelease: false
