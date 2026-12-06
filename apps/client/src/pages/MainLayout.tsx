@@ -5,7 +5,7 @@ import { Sidebar } from "../components/layout/Sidebar";
 import { MobileShell } from "../components/layout/MobileShell";
 import { NoteList } from "../components/notes/NoteList";
 import { SearchBar } from "../components/notes/SearchBar";
-import { ShareWarningDialog } from "../components/share/ShareWarningDialog";
+import { DeleteConfirmDialog } from "../components/notes/DeleteConfirmDialog";
 import { CreateTabDialog } from "../components/CreateTabDialog";
 import { TagFilter } from "../components/notes/TagFilter";
 import { ActiveFiltersBar } from "../components/notes/ActiveFiltersBar";
@@ -50,10 +50,8 @@ export function MainLayout() {
     createTab,
     createNote,
     updateNote,
-    deleteNote,
     moveNoteToTab,
     toggleFavorite,
-    getShareWarning,
     exportNotes,
     setActiveTab,
     setActiveNote,
@@ -131,9 +129,11 @@ export function MainLayout() {
     init();
   }, [isAuthenticated]);
 
-  const [deleteWarning, setDeleteWarning] = useState<{
+  // Note awaiting delete confirmation. Every delete asks first; the dialog
+  // also loads and shows the share-link warning when the note has any.
+  const [pendingDelete, setPendingDelete] = useState<{
     noteId: string;
-    count: number;
+    title: string;
   } | null>(null);
 
   const [isCreateTabDialogOpen, setIsCreateTabDialogOpen] = useState(false);
@@ -250,19 +250,9 @@ export function MainLayout() {
     });
   }
 
-  async function handleDeleteNote(noteId: string) {
-    const warning = await getShareWarning(noteId);
-    if (warning.hasActiveShares) {
-      setDeleteWarning({ noteId, count: warning.count });
-    } else {
-      await deleteNote(noteId);
-    }
-  }
-
-  async function handleConfirmDelete() {
-    if (!deleteWarning) return;
-    await deleteNote(deleteWarning.noteId);
-    setDeleteWarning(null);
+  function handleDeleteNote(noteId: string) {
+    const note = visibleNotes.find((n) => n.id === noteId);
+    setPendingDelete({ noteId, title: note?.title ?? "" });
   }
 
   return (
@@ -409,12 +399,14 @@ export function MainLayout() {
           )}
         </main>
 
-        <ShareWarningDialog
-          isOpen={deleteWarning !== null}
-          activeShareCount={deleteWarning?.count ?? 0}
-          onConfirm={handleConfirmDelete}
-          onCancel={() => setDeleteWarning(null)}
-        />
+        {pendingDelete && (
+          <DeleteConfirmDialog
+            open
+            onClose={() => setPendingDelete(null)}
+            noteId={pendingDelete.noteId}
+            noteTitle={pendingDelete.title}
+          />
+        )}
 
         <CreateTabDialog
           open={isCreateTabDialogOpen}

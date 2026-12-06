@@ -37,7 +37,9 @@ interface NoteActionSheetProps {
  * NoteActionSheet — mobile long-press context menu.
  *
  * Built on the same native-`<dialog>` Modal as `MoveToTabMenu` so the focus
- * trap, backdrop click, and Escape handling come for free. The sheet is only
+ * trap, close button, backdrop tap and Escape handling come for free; an
+ * explicit "Cancelar" button is added because it is the expected way out of
+ * a mobile action sheet. The sheet is only
  * mounted while `open === true` (matches the Modal primitive's `if (!open)
  * return null` contract).
  *
@@ -87,6 +89,15 @@ export function NoteActionSheet({
           </button>
         ))}
       </div>
+
+      <button
+        type="button"
+        data-testid="note-action-sheet-cancel"
+        onClick={onClose}
+        className="min-h-11 min-w-11 rounded border border-border bg-surface px-4 py-2 text-sm font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+      >
+        Cancelar
+      </button>
     </Modal>
   );
 }

@@ -124,4 +124,16 @@ describe("NoteActionSheet", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/compartir/i)).toBeInTheDocument();
   });
+
+  it("has a Cancelar button that closes the sheet without firing an action", async () => {
+    const onClose = vi.fn();
+    const onAction = vi.fn();
+    renderSheet({ onClose, onAction });
+    await act(async () => {});
+
+    await userEvent.click(screen.getByTestId("note-action-sheet-cancel"));
+
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onAction).not.toHaveBeenCalled();
+  });
 });

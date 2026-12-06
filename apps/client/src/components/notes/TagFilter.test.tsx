@@ -109,7 +109,7 @@ describe("TagFilter", () => {
     fireEvent.click(screen.getByRole("button", { name: /filtrar/i }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /cerrar/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
