@@ -69,10 +69,13 @@ describe("EspaciosSection (T2 — empty state)", () => {
 // ── T3 — Tab list with name + count ──────────────────────────────────────────
 
 describe("EspaciosSection (T3 — tab list with name + count)", () => {
-  it("renders each tab with name · count derived from notes", () => {
+  it("renders each tab with name · its server-side note count", () => {
     seedStore({
-      tabs: [GENERAL, PERSONAL, TRABAJO],
-      notes: [note("a", "tab-1"), note("b", "tab-1"), note("c", "tab-1"), note("d", "tab-1"), note("e", "tab-1"), note("f", "tab-2")],
+      tabs: [
+        { ...GENERAL, noteCount: 5 },
+        { ...PERSONAL, noteCount: 1 },
+        { ...TRABAJO, noteCount: 0 },
+      ],
     });
     renderSection();
     // Layout: name and count are in sibling spans inside the row —
@@ -89,14 +92,24 @@ describe("EspaciosSection (T3 — tab list with name + count)", () => {
     expect(within(trabajoRow).getByText(/·\s*0/)).toBeInTheDocument();
   });
 
-  it("counts only notes whose tabId matches (no cross-contamination)", () => {
+  // Regression: the count used to be derived from the notes loaded in
+  // memory, which only hold the active tab's current page. Other tabs
+  // showed 0 and the active one at most one page.
+  it("does not derive the count from the notes loaded in memory", () => {
     seedStore({
-      tabs: [GENERAL, PERSONAL],
-      notes: [note("a", "tab-1"), note("b", "tab-2"), note("c", "tab-2")],
+      tabs: [{ ...GENERAL, noteCount: 42 }, { ...PERSONAL, noteCount: 7 }],
+      activeTabId: "tab-1",
+      notes: [note("a", "tab-1"), note("b", "tab-1")],
     });
     renderSection();
-    expect(within(screen.getByTestId("espacios-tab-tab-1")).getByText(/·\s*1/)).toBeInTheDocument();
-    expect(within(screen.getByTestId("espacios-tab-tab-2")).getByText(/·\s*2/)).toBeInTheDocument();
+    expect(within(screen.getByTestId("espacios-tab-tab-1")).getByText(/·\s*42/)).toBeInTheDocument();
+    expect(within(screen.getByTestId("espacios-tab-tab-2")).getByText(/·\s*7/)).toBeInTheDocument();
+  });
+
+  it("shows 0 when the server sent no count", () => {
+    seedStore({ tabs: [GENERAL] });
+    renderSection();
+    expect(within(screen.getByTestId("espacios-tab-tab-1")).getByText(/·\s*0/)).toBeInTheDocument();
   });
 });
 

@@ -7,12 +7,9 @@ import type { Editor } from "@tiptap/react";
  * - Every button has a 44×44 px minimum touch target (Apple HIG / Material 3).
  * - Wrapped in `overflow-x-auto` so the row scrolls horizontally on
  *   extra-narrow viewports (≤360px) without truncating buttons.
- * - Sticky-bottom positioning is provided by the parent `NoteEditor`
- *   mobile variant via flex layout (the toolbar is a sibling of the
- *   scrollable content area at the bottom of the editor pane).
- * - Background uses `bg-surface-elevated/95 backdrop-blur` so content
- *   does not bleed through when the toolbar overlays the last line
- *   during a scroll.
+ * - Mounted by the mobile `NoteEditor` at the TOP of the editor pane, as a
+ *   non-scrolling sibling above the content. Android 15+ draws the soft
+ *   keyboard over the bottom of the WebView, so it must not live there.
  */
 interface NoteEditorMobileToolbarProps {
   editor: Editor;
@@ -62,7 +59,7 @@ export function NoteEditorMobileToolbar({ editor }: NoteEditorMobileToolbarProps
       data-testid="editor-toolbar"
       role="toolbar"
       aria-label="Barra de formato móvil"
-      className="flex flex-nowrap items-center gap-0.5 overflow-x-auto border-t border-border bg-surface-elevated/95 px-2 py-1 backdrop-blur"
+      className="flex shrink-0 flex-nowrap items-center gap-0.5 overflow-x-auto border-b border-border bg-surface-elevated px-2 py-1"
     >
       <MobileButton
         onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}

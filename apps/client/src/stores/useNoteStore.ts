@@ -179,6 +179,18 @@ interface NoteStore {
   clearUndo: () => void;
 }
 
+/**
+ * Returns `tabs` with `delta` added to one tab's note count (never below 0).
+ * Counts come from the API; local mutations adjust them so the sidebar and
+ * drawer stay right without refetching every tab.
+ */
+function adjustTabCount(tabs: Tab[], tabId: string | undefined, delta: number): Tab[] {
+  if (!tabId) return tabs;
+  return tabs.map((t) =>
+    t.id === tabId ? { ...t, noteCount: Math.max(0, (t.noteCount ?? 0) + delta) } : t,
+  );
+}
+
 export const useNoteStore = create<NoteStore>((set, get) => ({
   tabs: [],
   notes: [],
@@ -213,6 +225,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     const tab: Tab = {
       id,
       name,
+      noteCount: 0,
       createdAt: new Date().toISOString(),
       updatedAt: null,
     };
@@ -342,6 +355,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         : [...s.notes, note],
       visibleNoteIds: [note.id, ...s.visibleNoteIds.filter((existingId) => existingId !== note.id)],
       activeNoteId: note.id,
+      tabs: adjustTabCount(s.tabs, data.tabId, 1),
       // Keep pagination totals in sync so setPage/totalPages next/prev
       // checks use accurate counts (audit #2310).
       totalCount: s.totalCount + 1,
@@ -376,6 +390,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
   deleteNote: async (id) => {
     await apiClient.delete(`/api/notes/${id}`);
     set((s) => ({
+      tabs: adjustTabCount(s.tabs, s.notes.find((n) => n.id === id)?.tabId, -1),
       notes: s.notes.filter((n) => n.id !== id),
       visibleNoteIds: s.visibleNoteIds.filter((visibleId) => visibleId !== id),
       activeNoteId: s.activeNoteId === id ? null : s.activeNoteId,
@@ -410,7 +425,12 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     }
 
     // PUT succeeded → safe to surface the undo toast + reconcile pagination.
-    set({ lastMove: { noteId, sourceTabId, destTabName } });
+    set((s) => ({
+      lastMove: { noteId, sourceTabId, destTabName },
+      tabs: sourceTabId === tabId
+        ? s.tabs
+        : adjustTabCount(adjustTabCount(s.tabs, sourceTabId, -1), tabId, 1),
+    }));
     await get().fetchNotes(activeTabId ?? undefined);
   },
 

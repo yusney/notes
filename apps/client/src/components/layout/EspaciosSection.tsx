@@ -24,7 +24,7 @@ export interface EspaciosSectionProps {
 }
 
 export function EspaciosSection({ onClose }: EspaciosSectionProps) {
-  const { tabs, activeTabId, notes, setActiveTab, createTab } = useNoteStore();
+  const { tabs, activeTabId, setActiveTab, createTab } = useNoteStore();
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const handleSelectTab = (tabId: string) => {
@@ -77,7 +77,7 @@ export function EspaciosSection({ onClose }: EspaciosSectionProps) {
           <ul className="flex flex-col">
             {tabs.map((tab) => {
               const isActive = tab.id === activeTabId;
-              const count = notes.filter((n) => n.tabId === tab.id).length;
+              const count = tab.noteCount ?? 0;
               return (
                 <li key={tab.id}>
                   <button

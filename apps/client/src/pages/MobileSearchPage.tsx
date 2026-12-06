@@ -74,6 +74,7 @@ export function MobileSearchPage() {
             // mobile. This handler exists so NoteList's "Crear una nota
             // nueva" empty-state link still works without throwing.
           }}
+          showDeleteButton
           infiniteScroll
           hasMore={hasMore}
           isLoadingMore={false}

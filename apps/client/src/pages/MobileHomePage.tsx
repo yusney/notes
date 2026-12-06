@@ -148,6 +148,7 @@ export function MobileHomePage() {
       onNoteSelect={handleSelectNote}
       onCreateNote={() => { void handleCreateNote(); }}
       enableDrag={false}
+      showDeleteButton
       isFavoriteOnly={false}
       infiniteScroll
       hasMore={hasMore}

@@ -8,6 +8,8 @@ export interface Tag {
 export interface Tab {
   id: string;
   name: string;
+  /** Notes in this tab, as counted by the API (GET /api/tabs). */
+  noteCount?: number;
   userId?: string;
   createdAt?: string;
   updatedAt?: string | null;

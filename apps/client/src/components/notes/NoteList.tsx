@@ -65,6 +65,11 @@ interface NoteListProps {
    * navigate. No-op on wide viewports (no touch events fire).
    */
   onLongPress?: (noteId: string) => void;
+  /**
+   * Mobile: show an always-visible trash button on each row that opens the
+   * delete confirmation. Long-press → Eliminar keeps working.
+   */
+  showDeleteButton?: boolean;
   searchQuery?: string;
   sortBy?: SortBy;
   onSortChange?: (sortBy: SortBy) => void;
@@ -119,6 +124,7 @@ export function NoteList({
   enableDrag = false,
   onMoveToTab,
   onLongPress,
+  showDeleteButton = false,
   searchQuery = "",
   sortBy,
   onSortChange,
@@ -284,6 +290,7 @@ export function NoteList({
               enableDrag={enableDrag}
               onMoveToTab={onMoveToTab}
               onLongPress={onLongPress ?? handleLongPress}
+              onRequestDelete={showDeleteButton ? setDeleteDialogNoteId : undefined}
             />
           ))
         )}
@@ -371,6 +378,8 @@ interface NoteRowProps {
   enableDrag?: boolean;
   onMoveToTab?: (noteId: string, tabId: string) => void;
   onLongPress?: (noteId: string) => void;
+  /** Mobile trash button: asks the parent to open the delete confirmation. */
+  onRequestDelete?: (noteId: string) => void;
 }
 
 /**
@@ -390,6 +399,26 @@ const FOLDER_GLYPH = (
   </svg>
 );
 
+/** Trash can icon for the mobile delete button. */
+const TRASH_GLYPH = (
+  <svg
+    aria-hidden="true"
+    viewBox="0 0 24 24"
+    width="18"
+    height="18"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M3 6h18" />
+    <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    <path d="M10 11v6M14 11v6" />
+  </svg>
+);
+
 /**
  * One note row in the list. Extracted so it can use the useDraggable hook
  * (hooks can't be called conditionally per-note inside the parent's loop).
@@ -402,6 +431,7 @@ const FOLDER_GLYPH = (
  *   3. Select <button> (the card filling the remaining width, the main click target)
  *   4. Favorite star <button> (absolute top-right, sibling of the select button)
  *   5. Delete <button> (absolute bottom-right, sibling of the select button)
+ *      — desktop hover ✕; on mobile a trash <button> is its own right column
  *   6. MoveToTabMenu (a Modal — sibling of everything, only mounted when open)
  *
  * None of these buttons may be NESTED inside another — a <button> inside a
@@ -418,6 +448,7 @@ function NoteRow({
   enableDrag = false,
   onMoveToTab,
   onLongPress,
+  onRequestDelete,
 }: NoteRowProps) {
   const draggable = useDraggable({ id: note.id, disabled: !enableDrag });
   const [isMoveMenuOpen, setIsMoveMenuOpen] = useState(false);
@@ -624,6 +655,20 @@ function NoteRow({
           }`}
         >
           ★
+        </button>
+      )}
+
+      {onRequestDelete && (
+        // Own column on the right edge (sibling of the card, like the move
+        // trigger on the left), so it never covers the title or preview.
+        <button
+          type="button"
+          data-testid={`note-trash-${note.id}`}
+          onClick={(e) => { e.stopPropagation(); onRequestDelete(note.id); }}
+          aria-label="Eliminar nota"
+          className="grid size-11 shrink-0 place-items-center self-center rounded-full text-text-secondary transition-colors hover:bg-danger/10 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+        >
+          {TRASH_GLYPH}
         </button>
       )}
 

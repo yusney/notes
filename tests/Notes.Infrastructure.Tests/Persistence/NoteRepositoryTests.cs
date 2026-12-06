@@ -195,4 +195,29 @@ public sealed class NoteRepositoryTests
         var found = await new NoteRepository(readDb).GetByIdAsync(noteId);
         found.Should().BeNull();
     }
+
+    [Fact]
+    public async Task CountByTabAsync_ReturnsNoteCountPerTabForTheUserOnly()
+    {
+        var (userId, tabA) = await CreateUserAndTabAsync();
+        var (otherUserId, otherTab) = await CreateUserAndTabAsync();
+        var tabB = Guid.NewGuid();
+        var emptyTab = Guid.NewGuid();
+
+        await using (var seed = _fixture.CreateDbContext())
+        {
+            await seed.Tabs.AddAsync(new Tab(tabB, userId, $"B {tabB:N}", 1));
+            await seed.Tabs.AddAsync(new Tab(emptyTab, userId, $"Empty {emptyTab:N}", 2));
+            for (var i = 0; i < 3; i++)
+                await seed.Notes.AddAsync(new Note(Guid.NewGuid(), userId, tabA, $"A{i}", "c", "en", DateTime.UtcNow));
+            await seed.Notes.AddAsync(new Note(Guid.NewGuid(), userId, tabB, "B0", "c", "en", DateTime.UtcNow));
+            await seed.Notes.AddAsync(new Note(Guid.NewGuid(), otherUserId, otherTab, "X", "c", "en", DateTime.UtcNow));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var db = _fixture.CreateDbContext();
+        var counts = await new NoteRepository(db).CountByTabAsync(userId);
+
+        counts.Should().BeEquivalentTo(new Dictionary<Guid, int> { [tabA] = 3, [tabB] = 1 });
+    }
 }

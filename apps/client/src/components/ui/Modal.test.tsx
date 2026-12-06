@@ -66,4 +66,50 @@ describe("Modal", () => {
     });
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  // Mobile has no Escape key: a dismissible modal must offer a visible way out.
+  it("renders a close button that calls onClose", async () => {
+    const onClose = vi.fn();
+    renderModal({ open: true, onClose });
+    await act(async () => {});
+
+    await act(async () => {
+      screen.getByRole("button", { name: "Cerrar diálogo" }).click();
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("calls onClose when the backdrop (the dialog element itself) is clicked", async () => {
+    const onClose = vi.fn();
+    renderModal({ open: true, onClose });
+    await act(async () => {});
+
+    await act(async () => {
+      screen.getByRole("dialog").click();
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("does not close when clicking inside the content", async () => {
+    const onClose = vi.fn();
+    renderModal({ open: true, onClose });
+    await act(async () => {});
+
+    await act(async () => {
+      screen.getByText("Modal content").click();
+    });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("is not dismissible by close button or backdrop when closeOnEscape is false", async () => {
+    const onClose = vi.fn();
+    renderModal({ open: true, onClose, closeOnEscape: false });
+    await act(async () => {});
+
+    expect(screen.queryByRole("button", { name: "Cerrar diálogo" })).not.toBeInTheDocument();
+    await act(async () => {
+      screen.getByRole("dialog").click();
+    });
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });
