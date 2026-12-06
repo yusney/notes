@@ -76,6 +76,13 @@ export function Sidebar({ tabs, activeTabId, onTabSelect, onCreateTab, onDeleteT
           <span className="mr-2" aria-hidden="true">👤</span> Perfil
         </Link>
         <Link
+          to="/trash"
+          aria-label="Papelera"
+          className="flex items-center px-3 py-2 text-sm text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
+        >
+          <span className="mr-2" aria-hidden="true">🗑</span> Papelera
+        </Link>
+        <Link
           to="/settings"
           aria-label="Configuración"
           className="flex items-center px-3 py-2 text-sm text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"

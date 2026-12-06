@@ -141,6 +141,14 @@ export function SideSheet({ open, onClose, header, children }: SideSheetProps) {
               </li>
               <li>
                 <Link
+                  to="/trash"
+                  className="flex min-h-11 items-center gap-3 px-4 text-[length:var(--type-body-sm)] text-text-primary transition-colors hover:bg-surface"
+                >
+                  <span aria-hidden="true">🗑</span> Papelera
+                </Link>
+              </li>
+              <li>
+                <Link
                   to="/settings"
                   className="flex min-h-11 items-center gap-3 px-4 text-[length:var(--type-body-sm)] text-text-primary transition-colors hover:bg-surface"
                 >
