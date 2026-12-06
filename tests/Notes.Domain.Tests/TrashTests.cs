@@ -66,4 +66,16 @@ public class TrashTests
         tab.Restore();
         Assert.Null(tab.DeletedAt);
     }
+
+    [Fact]
+    public void Note_DetachFromTab_KeepsItInTheTrash_ButNoLongerTiedToTheTab()
+    {
+        var note = NewNote(Guid.NewGuid());
+        note.MoveToTrash(Now, deletedWithTab: true);
+
+        note.DetachFromTrashedTab();
+
+        Assert.Equal(Now, note.DeletedAt);
+        Assert.Null(note.DeletedWithTabId);
+    }
 }

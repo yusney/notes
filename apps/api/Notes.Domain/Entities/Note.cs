@@ -71,6 +71,16 @@ public sealed class Note
         DeletedWithTabId = null;
     }
 
+    /// <summary>
+    /// Keeps the note in the trash but no longer tied to its tab: used when
+    /// the tab comes back through some of its other notes, so restoring or
+    /// deleting the tab later does not drag this note along.
+    /// </summary>
+    public void DetachFromTrashedTab()
+    {
+        DeletedWithTabId = null;
+    }
+
     public void Update(string title, string content)
     {
         ValidateTitle(title);
