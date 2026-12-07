@@ -236,6 +236,28 @@ To redeploy by hand, use **Deploy** in the Dokploy panel. Set production secrets
 | GET | `/api/app/latest-version` | — | Latest published client release `{ "version", "url" }` for the app's update check (cached 15 min), or `204` when unknown |
 | GET | `/privacy` | No | Public privacy policy page (Spanish) |
 | GET | `/account-deletion` | No | Public account deletion instructions page (Spanish) |
+| GET/POST | `/api/access-tokens` | JWT | List or create personal access tokens (`{ "name", "canWrite" }`); the plain token is returned only on creation |
+| DELETE | `/api/access-tokens/{id}` | JWT | Revoke a personal access token → `204` |
+
+### MCP server
+
+`/mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server (stateless Streamable HTTP) for using your notes from Claude Code or any MCP client.
+
+- **Auth:** a personal access token (`Authorization: Bearer ntk_…`), created in the app under **Perfil → Tokens de acceso**. Tokens only work on `/mcp`, never on the rest of the API, and the app's JWT is not accepted on `/mcp`. Revoking a token takes effect on the next call.
+- **Tools:**
+
+  | Tool | Token | Description |
+  |------|-------|-------------|
+  | `search_notes` | read | Search by words in title or content (accent-insensitive, Spanish and English) |
+  | `get_note` | read | Read one note; content as plain text |
+  | `list_spaces` | read | List spaces with their note counts |
+  | `create_note` | read-write | Create a note from plain text (each line a paragraph), optionally in a named space |
+
+- **Connect Claude Code:**
+
+  ```bash
+  claude mcp add --transport http notes https://<api-host>/mcp --header "Authorization: Bearer ntk_…"
+  ```
 
 ## API Documentation
 
