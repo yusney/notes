@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { MobilePageFrame } from "../components/layout/MobilePageFrame";
 import { useNoteStore } from "../stores/useNoteStore";
 import { withTimeout, TimeoutError } from "../lib/withTimeout";
+import type { SharedNote } from "../lib/sharedText";
 
 /**
  * NewNotePage — PR2 stub for the `/new` mobile route.
@@ -32,6 +33,9 @@ import { withTimeout, TimeoutError } from "../lib/withTimeout";
  */
 export function NewNotePage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  // Set when the note comes from Android's share menu (AndroidShareReceiver).
+  const sharedNote = (location.state as { sharedNote?: SharedNote } | null)?.sharedNote;
   const createNote = useNoteStore((s) => s.createNote);
   const createTab = useNoteStore((s) => s.createTab);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +68,11 @@ export function NewNotePage() {
         // "Creando nota…" limbo on dead backends. Without this the page
         // hangs forever if the backend is down or the token is invalid.
         const note = await withTimeout(
-          createNote({ title: "Nueva nota", content: "", tabId }),
+          createNote({
+            title: sharedNote?.title ?? "Nueva nota",
+            content: sharedNote?.content ?? "",
+            tabId,
+          }),
           5000
         );
         if (cancelled) return;
@@ -89,7 +97,7 @@ export function NewNotePage() {
     // `createNote` / `createTab` are stable Zustand actions (refs never
     // change). `navigate` is stable from useNavigate. No reactive store
     // fields in deps → the effect does NOT re-run when the store mutates.
-  }, [createNote, createTab, navigate]);
+  }, [createNote, createTab, navigate, sharedNote]);
 
   if (error) {
     return (
