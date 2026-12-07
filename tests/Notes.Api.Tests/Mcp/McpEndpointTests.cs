@@ -195,6 +195,57 @@ public class McpEndpointTests : IClassFixture<NotesApiFactory>
         (await PostInitializeAsync(client)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
+    [Fact]
+    public async Task CreateInAnotherUsersSpace_IsAToolError_AndTheirSpaceStaysEmpty()
+    {
+        var (owner, _) = await TrashApiTests.ClientWithTabAsync(_factory);
+        var (other, _) = await TrashApiTests.ClientWithTabAsync(_factory);
+        var foreignTab = await (await other.PostAsJsonAsync("/api/tabs", new { name = "Ajeno" })).Content.ReadFromJsonAsync<JsonElement>();
+        await using var mcp = await ConnectAsync(await CreateTokenAsync(owner, canWrite: true));
+
+        var created = await mcp.CallToolAsync("create_note", new Dictionary<string, object?>
+        {
+            ["title"] = "Intruso", ["content"] = "x", ["space"] = "Ajeno",
+        });
+
+        created.IsError.Should().BeTrue();
+        (await other.GetStringAsync($"/api/notes?tabId={foreignTab.GetProperty("id").GetString()}"))
+            .Should().NotContain("Intruso");
+    }
+
+    [Fact]
+    public async Task TrashedNotesAndSpaces_AreNotReachable()
+    {
+        var (session, tabId) = await TrashApiTests.ClientWithTabAsync(_factory);
+        var noteId = await CreateNoteAsync(session, tabId, "A la papelera");
+        await session.DeleteAsync($"/api/notes/{noteId}");
+        var tab = await (await session.PostAsJsonAsync("/api/tabs", new { name = "Borrado" })).Content.ReadFromJsonAsync<JsonElement>();
+        await session.DeleteAsync($"/api/tabs/{tab.GetProperty("id").GetString()}");
+        await using var mcp = await ConnectAsync(await CreateTokenAsync(session, canWrite: true));
+
+        (await mcp.CallToolAsync("get_note", new Dictionary<string, object?> { ["id"] = noteId })).IsError.Should().BeTrue();
+        (await mcp.CallToolAsync("create_note", new Dictionary<string, object?>
+        {
+            ["title"] = "x", ["content"] = "x", ["space"] = "Borrado",
+        })).IsError.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task CreatedContent_CannotInjectMarkup()
+    {
+        var (session, _) = await TrashApiTests.ClientWithTabAsync(_factory);
+        await using var mcp = await ConnectAsync(await CreateTokenAsync(session, canWrite: true));
+
+        var created = await mcp.CallToolAsync("create_note", new Dictionary<string, object?>
+        {
+            ["title"] = "xss", ["content"] = "<script>alert(1)</script>\n<img src=x onerror=alert(1)>",
+        });
+
+        var noteId = JsonDocument.Parse(TextOf(created)).RootElement.GetProperty("id").GetString()!;
+        var content = (await session.GetFromJsonAsync<JsonElement>($"/api/notes/{noteId}")).GetProperty("content").GetString()!;
+        content.Should().Contain("&lt;script&gt;").And.Contain("&lt;img").And.NotContain("<script").And.NotContain("<img");
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private async Task<McpClient> ConnectAsync(string token)

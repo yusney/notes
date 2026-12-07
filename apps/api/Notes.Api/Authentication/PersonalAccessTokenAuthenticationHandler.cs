@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Notes.Application.Common.Interfaces;
 using Notes.Domain.Entities;
@@ -50,11 +51,26 @@ public sealed class PersonalAccessTokenAuthenticationHandler : AuthenticationHan
         if (token is null)
             return AuthenticateResult.Fail("Invalid access token.");
 
+        // No separate "user still exists" check (unlike the JWT path): deleting a
+        // user deletes their tokens, so a token that resolves has a live owner.
         var now = _time.GetUtcNow().UtcDateTime;
         if (token.LastUsedAt is null || now - token.LastUsedAt >= LastUsedResolution)
         {
             token.MarkUsed(now);
-            await _unitOfWork.SaveChangesAsync(Context.RequestAborted);
+            try
+            {
+                await _unitOfWork.SaveChangesAsync(Context.RequestAborted);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // Revoked between the lookup and the save.
+                return AuthenticateResult.Fail("Invalid access token.");
+            }
+            catch (DbUpdateException ex)
+            {
+                // The last-used time is informational; never fail the request over it.
+                Logger.LogWarning(ex, "Could not record the last use of access token {TokenId}", token.Id);
+            }
         }
 
         var claims = new List<Claim>

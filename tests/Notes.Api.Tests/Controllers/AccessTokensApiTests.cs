@@ -91,8 +91,8 @@ public class AccessTokensApiTests : IClassFixture<NotesApiFactory>
         withPat.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", created.GetProperty("token").GetString());
 
-        (await withPat.GetAsync("/api/notes")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        (await withPat.GetAsync("/api/access-tokens")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        foreach (var path in new[] { "/api/notes", "/api/tabs", "/api/trash", "/api/user/profile", "/api/access-tokens" })
+            (await withPat.GetAsync(path)).StatusCode.Should().Be(HttpStatusCode.Unauthorized, path);
     }
 
     private static async Task<string> CreateAsync(HttpClient client, string name)
