@@ -23,3 +23,9 @@
 # JNI bridge of android-native-keyring-store: Rust binds to these names.
 -keep class io.crates.keyring.Keyring { *; }
 -keep class io.crates.keyring.Keyring$Companion { *; }
+
+# The share bridge is called only from JavaScript (window.NotesShare.take);
+# keep its @JavascriptInterface methods so R8 does not strip or rename them.
+-keepclassmembers class dev.donduque.notes.SharedTextBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

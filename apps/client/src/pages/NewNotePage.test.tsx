@@ -141,4 +141,20 @@ describe("NewNotePage (PR2 — shell-redesign-v1)", () => {
       });
     });
   });
+
+  it("creates the note with shared title and content when opened from the Android share menu", async () => {
+    render(
+      <MemoryRouter
+        initialEntries={[{ pathname: "/new", state: { sharedNote: { title: "Un artículo", content: "<p>x</p>" } } }]}
+      >
+        <Routes>
+          <Route path="/new" element={<NewNotePage />} />
+          <Route path="/notes/:id" element={<div data-testid="note">note</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("note")).toBeInTheDocument());
+    expect(_state.createNote).toHaveBeenCalledWith({ title: "Un artículo", content: "<p>x</p>", tabId: "tab-1" });
+  });
 });
