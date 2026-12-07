@@ -8,7 +8,6 @@ namespace Notes.Infrastructure.Migrations
     /// <inheritdoc />
     public partial class SpanishAccentInsensitiveSearch : Migration
     {
-        /// <inheritdoc />
         private const string Text = "coalesce(\"Title\", '') || ' ' || coalesce(\"Content\", '')";
 
         /// <summary>
