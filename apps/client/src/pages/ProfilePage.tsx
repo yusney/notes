@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { apiClient } from "../api/client";
 import { PasswordInput } from "../components/ui/PasswordInput";
 import { DeleteAccountDialog } from "../components/profile/DeleteAccountDialog";
+import { AccessTokensSection } from "../components/profile/AccessTokensSection";
 import { MobileShell } from "../components/layout/MobileShell";
 import { MobilePageFrame } from "../components/layout/MobilePageFrame";
 import { useIsMobileViewport } from "../hooks/useIsMobileViewport";
@@ -209,6 +210,8 @@ export function ProfilePage() {
             </form>
           </section>
         )}
+
+        {profile && <AccessTokensSection />}
 
         {profile && (
           <section className="space-y-3 border-t border-border pt-6">

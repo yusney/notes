@@ -48,6 +48,7 @@ public sealed class UserRepository : IUserRepository
         _db.Tabs.RemoveRange(await _db.Tabs.IgnoreQueryFilters().Where(t => t.UserId == userId).ToListAsync(ct));
         _db.RefreshTokens.RemoveRange(await _db.RefreshTokens.Where(r => r.UserId == userId).ToListAsync(ct));
         _db.PasswordResetTokens.RemoveRange(await _db.PasswordResetTokens.Where(p => p.UserId == userId).ToListAsync(ct));
+        _db.PersonalAccessTokens.RemoveRange(await _db.PersonalAccessTokens.Where(t => t.UserId == userId).ToListAsync(ct));
         _db.UserPreferences.RemoveRange(await _db.UserPreferences.Where(p => p.UserId == userId).ToListAsync(ct));
 
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);

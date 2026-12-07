@@ -16,6 +16,12 @@ vi.mock("../api/client", async () => {
   };
 });
 
+// Tested on its own (AccessTokensSection.test.tsx); stubbed so its own
+// requests do not consume the profile mocks below.
+vi.mock("../components/profile/AccessTokensSection", () => ({
+  AccessTokensSection: () => <div data-testid="access-tokens-section" />,
+}));
+
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
   return { ...actual, useNavigate: () => vi.fn() };
@@ -74,6 +80,18 @@ afterEach(() => {
 });
 
 describe("ProfilePage", () => {
+  it("shows the access tokens section once the profile loads", async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      name: "Juan Pérez",
+      email: "juan@test.com",
+      provider: "local",
+    });
+
+    renderProfilePage();
+
+    expect(await screen.findByTestId("access-tokens-section")).toBeInTheDocument();
+  });
+
   it("displays user name and email", async () => {
     vi.mocked(apiClient.get).mockResolvedValueOnce({
       name: "Juan Pérez",

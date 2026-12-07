@@ -33,6 +33,7 @@ public sealed class UserDeletionIntegrityTests
             seed.Users.Add(User.CreateLocal(userId, new Email($"cascade-{userId:N}@example.com"), "Cascade", "$2b$12$fakehash"));
             seed.Tags.Add(Tag.Create(userId, "cascade-tag"));
             seed.PasswordResetTokens.Add(PasswordResetToken.Create(userId).Token);
+            seed.PersonalAccessTokens.Add(PersonalAccessToken.Create(userId, "cascade", false, DateTime.UtcNow).Token);
             await seed.SaveChangesAsync();
         }
 
@@ -41,6 +42,7 @@ public sealed class UserDeletionIntegrityTests
 
         (await db.Tags.CountAsync(t => t.UserId == userId)).Should().Be(0);
         (await db.PasswordResetTokens.CountAsync(p => p.UserId == userId)).Should().Be(0);
+        (await db.PersonalAccessTokens.CountAsync(t => t.UserId == userId)).Should().Be(0);
     }
 
     [Fact]

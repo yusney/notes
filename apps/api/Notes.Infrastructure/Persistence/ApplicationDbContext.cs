@@ -16,6 +16,7 @@ public sealed class ApplicationDbContext : DbContext, IUnitOfWork
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     public DbSet<SharedLink> SharedLinks => Set<SharedLink>();
+    public DbSet<PersonalAccessToken> PersonalAccessTokens => Set<PersonalAccessToken>();
 
     public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
         : base(options) { }
@@ -33,6 +34,7 @@ public sealed class ApplicationDbContext : DbContext, IUnitOfWork
         modelBuilder.ApplyConfiguration(new RefreshTokenConfiguration());
         modelBuilder.ApplyConfiguration(new PasswordResetTokenConfiguration());
         modelBuilder.ApplyConfiguration(new SharedLinkConfiguration());
+        modelBuilder.ApplyConfiguration(new PersonalAccessTokenConfiguration());
     }
 
     public new Task<int> SaveChangesAsync(CancellationToken ct = default)

@@ -201,6 +201,8 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
         var (victim, victimEmail) = await RegisterAsync("Delete Me");
         var victimId = await GetUserIdAsync(victim);
         await CreateNoteWithTagAndShareLinkAsync(victim);
+        (await victim.PostAsJsonAsync("/api/access-tokens", new { name = "victim", canWrite = true }))
+            .EnsureSuccessStatusCode();
 
         var (survivor, _) = await RegisterAsync("Survivor");
         var survivorId = await GetUserIdAsync(survivor);
@@ -468,6 +470,7 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
         + await db.SharedLinks.CountAsync(l => l.UserId == userId)
         + await db.RefreshTokens.CountAsync(r => r.UserId == userId)
         + await db.PasswordResetTokens.CountAsync(p => p.UserId == userId)
+        + await db.PersonalAccessTokens.CountAsync(t => t.UserId == userId)
         + await db.UserPreferences.CountAsync(p => p.UserId == userId);
 
     // ── Helpers ───────────────────────────────────────────────────────────────
