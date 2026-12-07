@@ -19,6 +19,7 @@ const noteState = vi.hoisted(() => ({
   isLoading: false,
   error: null,
   fetchTabs: vi.fn(),
+  syncDrafts: vi.fn().mockResolvedValue(0),
   fetchNotes: vi.fn(),
   createTab: vi.fn(),
   deleteTab: vi.fn(),
