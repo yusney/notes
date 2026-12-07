@@ -42,6 +42,7 @@ public static class DependencyInjection
         services.AddScoped<IPasswordResetTokenRepository, PasswordResetTokenRepository>();
         services.AddScoped<ISharedLinkRepository, SharedLinkRepository>();
         services.AddScoped<IUserPreferencesRepository, UserPreferencesRepository>();
+        services.AddScoped<IPersonalAccessTokenRepository, PersonalAccessTokenRepository>();
 
         // Services — transient (stateless)
         services.AddTransient<IPasswordHasher, PasswordHasher>();
