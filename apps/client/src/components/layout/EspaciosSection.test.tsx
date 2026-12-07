@@ -15,6 +15,7 @@ vi.mock("../../stores/useNoteStore", () => ({
 const mockSetActiveTab = vi.fn();
 const mockCreateTab = vi.fn();
 const mockDeleteTab = vi.fn();
+const mockUpdateTab = vi.fn();
 
 function seedStore(o: { tabs?: Tab[]; activeTabId?: string | null; notes?: Note[] } = {}) {
   vi.mocked(useNoteStore).mockReturnValue({
@@ -24,6 +25,7 @@ function seedStore(o: { tabs?: Tab[]; activeTabId?: string | null; notes?: Note[
     setActiveTab: mockSetActiveTab,
     createTab: mockCreateTab,
     deleteTab: mockDeleteTab,
+    updateTab: mockUpdateTab,
   } as never);
 }
 
@@ -45,6 +47,7 @@ beforeEach(() => {
   mockSetActiveTab.mockReset();
   mockCreateTab.mockReset();
   mockDeleteTab.mockReset().mockResolvedValue(undefined);
+  mockUpdateTab.mockReset().mockResolvedValue(undefined);
   // createTab rejects by default so dialog-state tests are deterministic
   // unless the test stubs a successful resolution.
   mockCreateTab.mockRejectedValue(new Error("not stubbed"));
@@ -265,5 +268,19 @@ describe("EspaciosSection — row contract", () => {
     expect(screen.getByTestId("delete-tab-warning")).toHaveTextContent("Sus 10 notas también se moverán a la papelera.");
     await userEvent.click(screen.getByRole("button", { name: "Mover a la papelera" }));
     expect(mockDeleteTab).toHaveBeenCalledWith("tab-3");
+  });
+
+  it("renames a space from its row", async () => {
+    seedStore({ tabs: [GENERAL, TRABAJO] });
+    render(<EspaciosSection onClose={vi.fn()} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Renombrar espacio Trabajo" }));
+    const input = screen.getByRole("textbox", { name: "Nombre del espacio" });
+    expect(input).toHaveValue("Trabajo");
+    await userEvent.clear(input);
+    await userEvent.type(input, "Oficina");
+    await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
+
+    expect(mockUpdateTab).toHaveBeenCalledWith("tab-3", "Oficina");
   });
 });

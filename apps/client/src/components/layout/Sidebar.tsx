@@ -9,11 +9,13 @@ interface SidebarProps {
   onCreateTab: () => void;
   /** Asks to delete a space; the caller shows the trash warning. */
   onDeleteTab?: (tab: Tab) => void;
+  /** Asks to rename a space; the caller shows the rename dialog. */
+  onRenameTab?: (tab: Tab) => void;
   userName?: string;
   onLogout?: () => void;
 }
 
-export function Sidebar({ tabs, activeTabId, onTabSelect, onCreateTab, onDeleteTab, userName, onLogout }: SidebarProps) {
+export function Sidebar({ tabs, activeTabId, onTabSelect, onCreateTab, onDeleteTab, onRenameTab, userName, onLogout }: SidebarProps) {
   return (
     <aside className="flex h-full w-60 flex-col border-r border-border bg-surface-elevated text-text-primary">
       <div className="border-b border-border px-4 py-5">
@@ -46,6 +48,7 @@ export function Sidebar({ tabs, activeTabId, onTabSelect, onCreateTab, onDeleteT
                 isActive={activeTabId === tab.id}
                 onTabSelect={onTabSelect}
                 onDeleteTab={onDeleteTab}
+                onRenameTab={onRenameTab}
               />
             ))}
           </ul>
@@ -106,11 +109,13 @@ function DroppableTab({
   isActive,
   onTabSelect,
   onDeleteTab,
+  onRenameTab,
 }: {
   tab: Tab;
   isActive: boolean;
   onTabSelect: (tabId: string) => void;
   onDeleteTab?: (tab: Tab) => void;
+  onRenameTab?: (tab: Tab) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: tab.id });
 
@@ -135,6 +140,18 @@ function DroppableTab({
           {tab.noteCount ?? 0}
         </span>
       </button>
+      {onRenameTab && (
+        <button
+          type="button"
+          onClick={() => onRenameTab(tab)}
+          aria-label={`Renombrar espacio ${tab.name}`}
+          title="Renombrar espacio"
+          data-testid={`tab-${tab.id}-rename`}
+          className="grid w-8 shrink-0 place-items-center text-xs text-text-secondary opacity-0 transition-opacity hover:text-accent focus-visible:opacity-100 group-hover:opacity-100"
+        >
+          <span aria-hidden="true">✎</span>
+        </button>
+      )}
       {onDeleteTab && (
         <button
           type="button"

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Notes.Application.Features.Tabs.Commands.CreateTab;
 using Notes.Application.Features.Tabs.Commands.DeleteTab;
+using Notes.Application.Features.Tabs.Commands.RenameTab;
 using Notes.Application.Features.Tabs.Queries.GetTabs;
 
 namespace Notes.Api.Controllers;
@@ -43,6 +44,23 @@ public class TabsController : ControllerBase
         return StatusCode(201, new { id = result.Value.ToString() });
     }
 
+    // PUT /api/tabs/{id} — rename
+    [HttpPut("{id:guid}")]
+    public async Task<IActionResult> RenameTab(Guid id, [FromBody] RenameTabRequest request, CancellationToken ct)
+    {
+        var userId = GetUserId();
+        if (userId == Guid.Empty) return Unauthorized();
+
+        var status = await _mediator.Send(new RenameTabCommand(id, userId, request.Name), ct);
+        return status switch
+        {
+            RenameTabStatus.Renamed => NoContent(),
+            RenameTabStatus.NotFound => NotFound(new { errors = new[] { "Tab not found." } }),
+            RenameTabStatus.NameTaken => Conflict(new { errors = new[] { "A tab with that name already exists." } }),
+            _ => BadRequest(new { errors = new[] { "Tab name must be 1-50 characters." } }),
+        };
+    }
+
     // DELETE /api/tabs/{id}
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> DeleteTab(Guid id, CancellationToken ct)
@@ -66,3 +84,4 @@ public class TabsController : ControllerBase
 }
 
 public record CreateTabRequest(string Name);
+public record RenameTabRequest(string Name);

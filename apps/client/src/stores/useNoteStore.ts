@@ -261,8 +261,9 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
   },
 
   updateTab: async (id, name) => {
-    const updated = await apiClient.put<Tab>(`/api/tabs/${id}`, { name });
-    set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? updated : t)) }));
+    const trimmed = name.trim();
+    await apiClient.put<null>(`/api/tabs/${id}`, { name: trimmed });
+    set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, name: trimmed } : t)) }));
   },
 
   deleteTab: async (id) => {
