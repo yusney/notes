@@ -14,6 +14,15 @@ internal sealed class NoteConfiguration : IEntityTypeConfiguration<Note>
         _isRelational = isRelational;
     }
 
+    internal const string SpanishSearchConfig = "notes_es";
+    internal const string EnglishSearchConfig = "notes_en";
+
+    private const string SearchText = "coalesce(\"Title\", '') || ' ' || coalesce(\"Content\", '')";
+
+    private const string SearchVectorSql =
+        "to_tsvector('" + SpanishSearchConfig + "'::regconfig, " + SearchText + ") || " +
+        "to_tsvector('" + EnglishSearchConfig + "'::regconfig, " + SearchText + ")";
+
     public void Configure(EntityTypeBuilder<Note> builder)
     {
         builder.ToTable("Notes");
@@ -67,12 +76,15 @@ internal sealed class NoteConfiguration : IEntityTypeConfiguration<Note>
 
         if (_isRelational)
         {
-            // FTS: computed tsvector column (English by default)
+            // FTS: computed tsvector column indexed in Spanish and English.
+            // notes_es / notes_en are text search configurations created by
+            // the SpanishAccentInsensitiveSearch migration: the built-in
+            // spanish/english stemmers preceded by unaccent, so accents are
+            // ignored. to_tsvector(regconfig, text) is immutable, which a
+            // stored generated column requires (unaccent() alone is not).
             builder.Property<NpgsqlTsVector>("SearchVector")
                 .HasColumnType("tsvector")
-                .HasComputedColumnSql(
-                    "to_tsvector('english', coalesce(\"Title\", '') || ' ' || coalesce(\"Content\", ''))",
-                    stored: true);
+                .HasComputedColumnSql(SearchVectorSql, stored: true);
 
             // GIN index on the tsvector column for fast FTS
             builder.HasIndex("SearchVector")

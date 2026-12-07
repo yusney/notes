@@ -71,7 +71,7 @@ namespace Notes.Infrastructure.Migrations
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("tsvector")
-                        .HasComputedColumnSql("to_tsvector('english', coalesce(\"Title\", '') || ' ' || coalesce(\"Content\", ''))", true);
+                        .HasComputedColumnSql("to_tsvector('notes_es'::regconfig, coalesce(\"Title\", '') || ' ' || coalesce(\"Content\", '')) || to_tsvector('notes_en'::regconfig, coalesce(\"Title\", '') || ' ' || coalesce(\"Content\", ''))", true);
 
                     b.Property<Guid>("TabId")
                         .HasColumnType("uuid");

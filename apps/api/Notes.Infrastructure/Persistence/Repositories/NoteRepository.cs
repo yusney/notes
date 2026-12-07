@@ -1,3 +1,4 @@
+using Notes.Infrastructure.Persistence.Configurations;
 using Microsoft.EntityFrameworkCore;
 using NpgsqlTypes;
 using Notes.Application.Common.Interfaces;
@@ -93,12 +94,17 @@ public sealed class NoteRepository : INoteRepository
             // FTS only available on relational (Postgres) — InMemory uses LIKE fallback
             if (_db.Database.IsRelational())
             {
-                var searchTerm = $"%{query.Trim()}%";
+                // The vector holds Spanish and English stems without accents
+                // (see NoteConfiguration); the query is parsed with both. The
+                // substring fallback also ignores accents and case.
+                var trimmed = query.Trim();
+                var searchTerm = $"%{trimmed}%";
                 q = q.Where(n =>
                     EF.Property<NpgsqlTsVector>(n, "SearchVector")
-                        .Matches(EF.Functions.PlainToTsQuery("english", query.Trim())) ||
-                    EF.Functions.ILike(n.Title, searchTerm) ||
-                    EF.Functions.ILike(n.Content, searchTerm));
+                        .Matches(EF.Functions.PlainToTsQuery(NoteConfiguration.SpanishSearchConfig, trimmed)
+                            .Or(EF.Functions.PlainToTsQuery(NoteConfiguration.EnglishSearchConfig, trimmed))) ||
+                    EF.Functions.ILike(EF.Functions.Unaccent(n.Title), EF.Functions.Unaccent(searchTerm)) ||
+                    EF.Functions.ILike(EF.Functions.Unaccent(n.Content), EF.Functions.Unaccent(searchTerm)));
             }
             else
             {
