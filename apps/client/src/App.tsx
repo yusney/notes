@@ -29,6 +29,9 @@ const MainLayout = lazy(() =>
 const SharedNotePage = lazy(() =>
   import("./pages/SharedNotePage").then((m) => ({ default: m.SharedNotePage }))
 );
+const TrashPage = lazy(() =>
+  import("./pages/TrashPage").then((m) => ({ default: m.TrashPage }))
+);
 const ProfilePage = lazy(() =>
   import("./pages/ProfilePage").then((m) => ({ default: m.ProfilePage }))
 );
@@ -158,6 +161,14 @@ export function AppRoutes() {
         element={lazyRoute(
           <RequireAuth>
             <ProfilePage />
+          </RequireAuth>
+        )}
+      />
+      <Route
+        path="/trash"
+        element={lazyRoute(
+          <RequireAuth>
+            <TrashPage />
           </RequireAuth>
         )}
       />

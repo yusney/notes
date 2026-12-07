@@ -83,22 +83,27 @@ public sealed class UserDeletionIntegrityTests
         {
             await db.GetService<IMigrator>().MigrateAsync(MigrationBeforeUserForeignKeys);
 
-            var tab = new Tab(Guid.NewGuid(), ownerId, "General", 0);
             var keptTag = Tag.Create(ownerId, "kept");
             var orphanTag = Tag.Create(orphanOwnerId, "orphan");
-            var note = new Note(Guid.NewGuid(), ownerId, tab.Id, "Title", "Content", "en", DateTime.UtcNow);
-            note.AddTag(keptTag);
-            note.AddTag(orphanTag);
 
             db.Users.Add(User.CreateLocal(ownerId, new Email($"owner-{ownerId:N}@example.com"), "Owner", "$2b$12$fakehash"));
-            db.Tabs.Add(tab);
             db.Tags.AddRange(keptTag, orphanTag);
-            db.Notes.Add(note);
             db.PasswordResetTokens.Add(PasswordResetToken.Create(ownerId).Token);
             db.PasswordResetTokens.Add(PasswordResetToken.Create(orphanOwnerId).Token);
             await db.SaveChangesAsync();
 
-            (keptTagId, orphanTagId, noteId) = (keptTag.Id, orphanTag.Id, note.Id);
+            // Tabs and Notes are written with SQL: the current model has
+            // columns (e.g. DeletedAt) that this older schema does not.
+            var tabId = Guid.NewGuid();
+            noteId = Guid.NewGuid();
+            await db.Database.ExecuteSqlAsync(
+                $"INSERT INTO \"Tabs\" (\"Id\", \"UserId\", \"Name\", \"Order\") VALUES ({tabId}, {ownerId}, 'General', 0)");
+            await db.Database.ExecuteSqlAsync(
+                $"INSERT INTO \"Notes\" (\"Id\", \"UserId\", \"TabId\", \"Title\", \"Content\", \"Language\", \"CreatedAt\") VALUES ({noteId}, {ownerId}, {tabId}, 'Title', 'Content', 'en', {DateTime.UtcNow})");
+            await db.Database.ExecuteSqlAsync(
+                $"INSERT INTO \"NoteTags\" (\"NoteId\", \"TagId\") VALUES ({noteId}, {keptTag.Id}), ({noteId}, {orphanTag.Id})");
+
+            (keptTagId, orphanTagId) = (keptTag.Id, orphanTag.Id);
         }
 
         try

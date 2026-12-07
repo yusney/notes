@@ -49,6 +49,12 @@ namespace Notes.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DeletedWithTabId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime?>("FavoritedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -82,6 +88,9 @@ namespace Notes.Infrastructure.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DeletedAt")
+                        .HasDatabaseName("IX_Notes_DeletedAt");
 
                     b.HasIndex("SearchVector")
                         .HasDatabaseName("IX_Notes_SearchVector");
@@ -215,6 +224,9 @@ namespace Notes.Infrastructure.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -228,12 +240,16 @@ namespace Notes.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("DeletedAt")
+                        .HasDatabaseName("IX_Tabs_DeletedAt");
+
                     b.HasIndex("UserId")
                         .HasDatabaseName("IX_Tabs_UserId");
 
                     b.HasIndex("UserId", "Name")
                         .IsUnique()
-                        .HasDatabaseName("IX_Tabs_UserId_Name");
+                        .HasDatabaseName("IX_Tabs_UserId_Name")
+                        .HasFilter("\"DeletedAt\" IS NULL");
 
                     b.ToTable("Tabs", (string)null);
                 });

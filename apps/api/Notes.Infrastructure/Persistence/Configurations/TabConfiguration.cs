@@ -25,9 +25,20 @@ internal sealed class TabConfiguration : IEntityTypeConfiguration<Tab>
         builder.Property(t => t.Order)
             .IsRequired();
 
+        builder.Property(t => t.DeletedAt);
+
+        // Tabs in the trash are invisible to every query; see NoteConfiguration.
+        builder.HasQueryFilter(t => t.DeletedAt == null);
+
+        // Names are unique among live tabs only, so a tab in the trash does
+        // not block creating a new one with the same name.
         builder.HasIndex(t => new { t.UserId, t.Name })
             .IsUnique()
+            .HasFilter("\"DeletedAt\" IS NULL")
             .HasDatabaseName("IX_Tabs_UserId_Name");
+
+        builder.HasIndex(t => t.DeletedAt)
+            .HasDatabaseName("IX_Tabs_DeletedAt");
 
         builder.HasIndex(t => t.UserId)
             .HasDatabaseName("IX_Tabs_UserId");

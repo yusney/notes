@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useNoteStore } from "../../stores/useNoteStore";
 import { CreateTabDialog } from "../CreateTabDialog";
+import { DeleteTabDialog } from "../notes/DeleteTabDialog";
+import type { Tab } from "../../types";
 
 /**
  * EspaciosSection — mobile drawer section listing the user's tabs
@@ -24,8 +26,9 @@ export interface EspaciosSectionProps {
 }
 
 export function EspaciosSection({ onClose }: EspaciosSectionProps) {
-  const { tabs, activeTabId, setActiveTab, createTab } = useNoteStore();
+  const { tabs, activeTabId, setActiveTab, createTab, deleteTab } = useNoteStore();
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<Tab | null>(null);
 
   const handleSelectTab = (tabId: string) => {
     // Idempotent: tapping the active row skips the store call entirely
@@ -79,13 +82,13 @@ export function EspaciosSection({ onClose }: EspaciosSectionProps) {
               const isActive = tab.id === activeTabId;
               const count = tab.noteCount ?? 0;
               return (
-                <li key={tab.id}>
+                <li key={tab.id} className="flex items-stretch">
                   <button
                     type="button"
                     data-testid={`espacios-tab-${tab.id}`}
                     aria-current={isActive ? "true" : undefined}
                     onClick={() => handleSelectTab(tab.id)}
-                    className={`flex w-full min-h-11 items-center justify-between gap-2 px-4 py-3 text-left text-[length:var(--type-body-sm)] transition-colors ${
+                    className={`flex min-w-0 flex-1 min-h-11 items-center justify-between gap-2 px-4 py-3 text-left text-[length:var(--type-body-sm)] transition-colors ${
                       isActive
                         ? "bg-accent-subtle border-l-2 border-accent text-text-primary"
                         : "text-text-secondary hover:bg-surface hover:text-text-primary"
@@ -95,6 +98,15 @@ export function EspaciosSection({ onClose }: EspaciosSectionProps) {
                     <span className="shrink-0 pl-2 text-xs text-text-secondary" data-testid={`espacios-tab-${tab.id}-count`}>
                       · {count}
                     </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`espacios-tab-${tab.id}-delete`}
+                    onClick={() => setPendingDelete(tab)}
+                    aria-label={`Eliminar espacio ${tab.name}`}
+                    className="grid size-11 shrink-0 place-items-center text-text-secondary transition-colors hover:text-danger"
+                  >
+                    <span aria-hidden="true">🗑</span>
                   </button>
                 </li>
               );
@@ -107,6 +119,15 @@ export function EspaciosSection({ onClose }: EspaciosSectionProps) {
         open={dialogOpen}
         onClose={() => setDialogOpen(false)}
         onCreate={handleCreate}
+      />
+      <DeleteTabDialog
+        open={pendingDelete !== null}
+        tabName={pendingDelete?.name ?? ""}
+        noteCount={pendingDelete?.noteCount ?? 0}
+        onConfirm={async () => {
+          if (pendingDelete) await deleteTab(pendingDelete.id);
+        }}
+        onClose={() => setPendingDelete(null)}
       />
     </div>
   );

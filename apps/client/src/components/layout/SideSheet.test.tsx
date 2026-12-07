@@ -54,6 +54,11 @@ describe("SideSheet (PR1 — shell-redesign-v1)", () => {
     expect(screen.getByRole("link", { name: /perfil/i })).toHaveAttribute("href", "/profile");
   });
 
+  it("renders a Papelera link to /trash", () => {
+    renderSideSheet();
+    expect(screen.getByRole("link", { name: /papelera/i })).toHaveAttribute("href", "/trash");
+  });
+
   it("renders a Configuración link to /settings", () => {
     renderSideSheet();
     expect(screen.getByRole("link", { name: /configuración/i })).toHaveAttribute("href", "/settings");

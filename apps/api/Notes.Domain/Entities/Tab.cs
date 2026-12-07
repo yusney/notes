@@ -13,6 +13,9 @@ public sealed class Tab
     public string Name { get; private set; }
     public int Order { get; private set; }
 
+    /// <summary>When the tab was moved to the trash; null while it is live.</summary>
+    public DateTime? DeletedAt { get; private set; }
+
     public Tab(Guid id, Guid userId, string name, int order)
     {
         ValidateName(name);
@@ -26,6 +29,16 @@ public sealed class Tab
     {
         ValidateName(newName);
         Name = newName;
+    }
+
+    public void MoveToTrash(DateTime now)
+    {
+        DeletedAt ??= now;
+    }
+
+    public void Restore()
+    {
+        DeletedAt = null;
     }
 
     public void Reorder(int newOrder)

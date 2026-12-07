@@ -51,6 +51,17 @@ internal sealed class NoteConfiguration : IEntityTypeConfiguration<Note>
 
         builder.Property(n => n.FavoritedAt);
 
+        builder.Property(n => n.DeletedAt);
+        builder.Property(n => n.DeletedWithTabId);
+
+        // Notes in the trash are invisible to every query (list, search,
+        // counts, export, shared links). Only the trash and the purge opt
+        // out with IgnoreQueryFilters().
+        builder.HasQueryFilter(n => n.DeletedAt == null);
+
+        builder.HasIndex(n => n.DeletedAt)
+            .HasDatabaseName("IX_Notes_DeletedAt");
+
         builder.HasIndex(n => new { n.UserId, n.IsFavorite })
             .HasDatabaseName("IX_Notes_UserId_IsFavorite");
 

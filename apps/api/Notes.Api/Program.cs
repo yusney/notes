@@ -24,6 +24,8 @@ builder.Services.AddApplication();
 
 // ── Infrastructure layer (DbContext + repos + services) ──────────────────────
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddHostedService<Notes.Api.BackgroundServices.TrashPurgeService>();
 
 // ── Short-lived OAuth state and installed-client exchange code storage ───────
 builder.Services.AddMemoryCache();

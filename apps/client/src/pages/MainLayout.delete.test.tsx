@@ -21,6 +21,7 @@ const noteState = vi.hoisted(() => ({
   fetchTabs: vi.fn(),
   fetchNotes: vi.fn(),
   createTab: vi.fn(),
+  deleteTab: vi.fn(),
   createNote: vi.fn(),
   updateNote: vi.fn(),
   deleteNote: vi.fn(),
@@ -76,7 +77,13 @@ vi.mock("../stores/usePreferencesStore", () => {
   return { usePreferencesStore: hook };
 });
 
-vi.mock("../components/layout/Sidebar", () => ({ Sidebar: () => null }));
+vi.mock("../components/layout/Sidebar", () => ({
+  Sidebar: ({ onDeleteTab }: { onDeleteTab?: (tab: { id: string; name: string; noteCount: number }) => void }) => (
+    <button type="button" onClick={() => onDeleteTab?.({ id: "t1", name: "Trabajo", noteCount: 4 })}>
+      delete-tab
+    </button>
+  ),
+}));
 vi.mock("../components/notes/SearchBar", () => ({ SearchBar: () => null }));
 vi.mock("../components/layout/MobileShell", () => ({ MobileShell: () => null }));
 
@@ -138,5 +145,21 @@ describe("MainLayout desktop delete", () => {
 
     expect(screen.queryByTestId("delete-confirm")).not.toBeInTheDocument();
     expect(noteState.deleteNote).not.toHaveBeenCalled();
+  });
+
+  it("deletes a space only after the trash warning is confirmed", async () => {
+    noteState.deleteTab.mockResolvedValue(undefined);
+    renderLayout();
+
+    await act(async () => {
+      screen.getByText("delete-tab").click();
+    });
+
+    expect(screen.getByTestId("delete-tab-warning")).toHaveTextContent("Sus 4 notas también se moverán a la papelera.");
+    expect(noteState.deleteTab).not.toHaveBeenCalled();
+    await act(async () => {
+      screen.getByRole("button", { name: "Mover a la papelera" }).click();
+    });
+    expect(noteState.deleteTab).toHaveBeenCalledWith("t1");
   });
 });

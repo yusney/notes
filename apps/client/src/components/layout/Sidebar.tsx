@@ -7,11 +7,13 @@ interface SidebarProps {
   activeTabId: string | null;
   onTabSelect: (tabId: string) => void;
   onCreateTab: () => void;
+  /** Asks to delete a space; the caller shows the trash warning. */
+  onDeleteTab?: (tab: Tab) => void;
   userName?: string;
   onLogout?: () => void;
 }
 
-export function Sidebar({ tabs, activeTabId, onTabSelect, onCreateTab, userName, onLogout }: SidebarProps) {
+export function Sidebar({ tabs, activeTabId, onTabSelect, onCreateTab, onDeleteTab, userName, onLogout }: SidebarProps) {
   return (
     <aside className="flex h-full w-60 flex-col border-r border-border bg-surface-elevated text-text-primary">
       <div className="border-b border-border px-4 py-5">
@@ -43,6 +45,7 @@ export function Sidebar({ tabs, activeTabId, onTabSelect, onCreateTab, userName,
                 tab={tab}
                 isActive={activeTabId === tab.id}
                 onTabSelect={onTabSelect}
+                onDeleteTab={onDeleteTab}
               />
             ))}
           </ul>
@@ -73,6 +76,13 @@ export function Sidebar({ tabs, activeTabId, onTabSelect, onCreateTab, userName,
           <span className="mr-2" aria-hidden="true">👤</span> Perfil
         </Link>
         <Link
+          to="/trash"
+          aria-label="Papelera"
+          className="flex items-center px-3 py-2 text-sm text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
+        >
+          <span className="mr-2" aria-hidden="true">🗑</span> Papelera
+        </Link>
+        <Link
           to="/settings"
           aria-label="Configuración"
           className="flex items-center px-3 py-2 text-sm text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
@@ -95,10 +105,12 @@ function DroppableTab({
   tab,
   isActive,
   onTabSelect,
+  onDeleteTab,
 }: {
   tab: Tab;
   isActive: boolean;
   onTabSelect: (tabId: string) => void;
+  onDeleteTab?: (tab: Tab) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: tab.id });
 
@@ -106,13 +118,13 @@ function DroppableTab({
     <li
       ref={setNodeRef}
       data-testid={`tab-${tab.id}`}
-      className={`${isOver ? "ring-2 ring-accent" : ""}`}
+      className={`group flex items-stretch ${isOver ? "ring-2 ring-accent" : ""}`}
     >
       <button
         type="button"
         onClick={() => onTabSelect(tab.id)}
         aria-current={isActive ? "true" : undefined}
-        className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors ${
+        className={`flex min-w-0 flex-1 items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors ${
           isActive
             ? "bg-accent-subtle border-l-2 border-accent text-text-primary"
             : "text-text-secondary hover:bg-surface hover:text-text-primary"
@@ -123,6 +135,18 @@ function DroppableTab({
           {tab.noteCount ?? 0}
         </span>
       </button>
+      {onDeleteTab && (
+        <button
+          type="button"
+          onClick={() => onDeleteTab(tab)}
+          aria-label={`Eliminar espacio ${tab.name}`}
+          title="Eliminar espacio"
+          data-testid={`tab-${tab.id}-delete`}
+          className="grid w-8 shrink-0 place-items-center text-xs text-text-secondary opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
+        >
+          <span aria-hidden="true">🗑</span>
+        </button>
+      )}
     </li>
   );
 }

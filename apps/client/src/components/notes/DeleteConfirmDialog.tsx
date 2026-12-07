@@ -95,7 +95,7 @@ export function DeleteConfirmDialog({
         ¿Eliminar <strong>«{noteTitle}»</strong>?
       </p>
       <p className="text-xs text-text-secondary">
-        Esta acción no se puede deshacer.
+        Irá a la papelera. Podés recuperarla durante 3 días.
       </p>
 
       {shareCopy && (

@@ -35,6 +35,7 @@ public static class DependencyInjection
         // Repositories — scoped
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<ITabRepository, TabRepository>();
+        services.AddScoped<ITrashRepository, TrashRepository>();
         services.AddScoped<INoteRepository, NoteRepository>();
         services.AddScoped<ITagRepository, TagRepository>();
         services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
