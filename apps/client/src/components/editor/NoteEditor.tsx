@@ -15,7 +15,7 @@ import type { SupportedFormatLang } from "./CodeFormatter";
 import { countEditorStats } from "./countEditorStats";
 import { NoteEditorMobileToolbar } from "./NoteEditorMobileToolbar";
 
-function SaveStatusIndicator({ status }: { status: SaveStatus }) {
+export function SaveStatusIndicator({ status }: { status: SaveStatus }) {
   if (status === "saving" || status === "pending") {
     return <span className="text-xs font-medium text-text-secondary">Guardando…</span>;
   }
@@ -23,7 +23,9 @@ function SaveStatusIndicator({ status }: { status: SaveStatus }) {
     return <span className="text-xs font-medium text-accent">Guardado ✓</span>;
   }
   if (status === "error") {
-    return <span className="text-xs font-medium text-danger">Error al guardar</span>;
+    // The store keeps the text as an encrypted local draft and retries when
+    // the app opens or the connection returns, so nothing is lost.
+    return <span className="text-xs font-medium text-danger">Sin guardar en el servidor · se reintentará</span>;
   }
   return null;
 }

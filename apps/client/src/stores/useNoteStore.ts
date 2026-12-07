@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { Note, Tab } from "../types";
-import { apiClient } from "../api/client";
+import { apiClient, ApiClientError } from "../api/client";
+import { deleteDraft, loadDraft, loadDrafts, saveDraft } from "../lib/noteDrafts";
 
 const SORT_BY = {
   Creation: "creation",
@@ -147,6 +148,12 @@ interface NoteStore {
   createNote: (data: { title: string; content: string; tabId: string }) => Promise<Note>;
   fetchNote: (id: string) => Promise<Note>;
   updateNote: (id: string, data: Partial<Pick<Note, "title" | "content" | "tabId">> & { tagNames?: string[] }) => Promise<void>;
+  /**
+   * Pushes notes whose save failed earlier (kept as encrypted local drafts)
+   * to the API. Runs at app start and when the connection comes back. The
+   * last save wins: no conflict check against the server copy.
+   */
+  syncDrafts: () => Promise<number>;
   deleteNote: (id: string) => Promise<void>;
   moveNoteToTab: (noteId: string, tabId: string) => Promise<void>;
   toggleFavorite: (noteId: string) => Promise<void>;
@@ -184,6 +191,26 @@ interface NoteStore {
  * Counts come from the API; local mutations adjust them so the sidebar and
  * drawer stay right without refetching every tab.
  */
+// Single-flight guard for syncDrafts: app start and the `online` event can
+// fire together, and two runs would PUT the same draft twice.
+let syncInFlight: Promise<number> | null = null;
+
+// Per-note queue for everything that writes a note's server copy or its
+// draft (updateNote, syncDrafts). Running them in order per note means a
+// slow, failing save can never overwrite or re-draft a newer one.
+const noteQueues = new Map<string, Promise<unknown>>();
+
+function runForNote<T>(noteId: string, task: () => Promise<T>): Promise<T> {
+  const previous = noteQueues.get(noteId) ?? Promise.resolve();
+  const run = previous.then(task, task);
+  const tail = run.catch(() => undefined);
+  noteQueues.set(noteId, tail);
+  void tail.then(() => {
+    if (noteQueues.get(noteId) === tail) noteQueues.delete(noteId);
+  });
+  return run;
+}
+
 function adjustTabCount(tabs: Tab[], tabId: string | undefined, delta: number): Tab[] {
   if (!tabId) return tabs;
   return tabs.map((t) =>
@@ -378,10 +405,24 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
 
   updateNote: async (id, data) => {
     const current = get().notes.find((note) => note.id === id);
-    await apiClient.put<null>(`/api/notes/${id}`, {
+    const payload = {
       title: data.title ?? current?.title ?? "Nueva nota",
       content: data.content ?? current?.content ?? "",
       tagNames: data.tagNames ?? (current?.tags ?? []).map((t) => t.name),
+    };
+    // Queued per note with syncDrafts, so an older save that fails late can
+    // never write a draft after a newer save already reached the API.
+    await runForNote(id, async () => {
+      try {
+        await apiClient.put<null>(`/api/notes/${id}`, payload);
+      } catch (err) {
+        // Keep the text on the device so closing the app does not lose it;
+        // syncDrafts retries later. Best effort: a vault failure must not
+        // hide the original save error.
+        await saveDraft(id, payload).catch(() => undefined);
+        throw err;
+      }
+      await deleteDraft(id).catch(() => undefined);
     });
     const updated = await apiClient.get<ApiNoteDto>(`/api/notes/${id}`).then(normalizeNote);
     set((s) => ({ notes: s.notes.map((n) => (n.id === id ? { ...n, ...updated } : n)) }));
@@ -432,6 +473,48 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         : adjustTabCount(adjustTabCount(s.tabs, sourceTabId, -1), tabId, 1),
     }));
     await get().fetchNotes(activeTabId ?? undefined);
+  },
+
+  syncDrafts: () => {
+    syncInFlight ??= (async () => {
+      let pushed = 0;
+      try {
+        const ids = Object.keys(await loadDrafts());
+        for (const id of ids) {
+          // One at a time on purpose: a burst of PUTs right after the
+          // connection returns is likely to fail together again.
+          // eslint-disable-next-line react-doctor/async-await-in-loop
+          const reached = await runForNote(id, async () => {
+            // Re-read inside the note's queue: a save that ran meanwhile
+            // may have replaced or removed the draft.
+            const draft = await loadDraft(id);
+            if (!draft) return false;
+            try {
+              await apiClient.put<null>(`/api/notes/${id}`, {
+                title: draft.title,
+                content: draft.content,
+                tagNames: draft.tagNames,
+              });
+            } catch (err) {
+              // The note was deleted or is no longer the user's: retrying
+              // would never succeed. Anything else (offline, 5xx, expired
+              // session) keeps the draft for the next attempt.
+              if (err instanceof ApiClientError && (err.statusCode === 404 || err.statusCode === 403)) {
+                await deleteDraft(id).catch(() => undefined);
+              }
+              return false;
+            }
+            await deleteDraft(id).catch(() => undefined);
+            return true;
+          }).catch(() => false);
+          if (reached) pushed += 1;
+        }
+      } finally {
+        syncInFlight = null;
+      }
+      return pushed;
+    })();
+    return syncInFlight;
   },
 
   clearUndo: () => set({ lastMove: null }),

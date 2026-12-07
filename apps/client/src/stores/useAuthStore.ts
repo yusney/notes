@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import type { User, AuthTokens } from "../types";
+import { clearDrafts } from "../lib/noteDrafts";
 import { ApiClientError, createApiClient, getApiBaseUrl, loadRuntimeConfig } from "../api/client";
 
 // ─── OS Keychain access via Tauri commands ────────────────────────────────────
@@ -350,6 +351,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         body: JSON.stringify({ token: refreshToken }),
       }).catch(() => {});
     }
+    // Drafts are wiped only on an explicit logout, not when the session
+    // expires: unsynced text must survive a re-login.
+    await clearDrafts().catch(() => undefined);
     await get().clearSession();
   },
 
