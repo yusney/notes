@@ -3,7 +3,7 @@
  * (not only when the note has active share links). MainLayout opens the same
  * DeleteConfirmDialog mobile uses, which handles the share warning itself.
  */
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MainLayout } from "./MainLayout";
@@ -23,6 +23,7 @@ const noteState = vi.hoisted(() => ({
   fetchNotes: vi.fn(),
   createTab: vi.fn(),
   deleteTab: vi.fn(),
+  updateTab: vi.fn(),
   createNote: vi.fn(),
   updateNote: vi.fn(),
   deleteNote: vi.fn(),
@@ -79,10 +80,21 @@ vi.mock("../stores/usePreferencesStore", () => {
 });
 
 vi.mock("../components/layout/Sidebar", () => ({
-  Sidebar: ({ onDeleteTab }: { onDeleteTab?: (tab: { id: string; name: string; noteCount: number }) => void }) => (
-    <button type="button" onClick={() => onDeleteTab?.({ id: "t1", name: "Trabajo", noteCount: 4 })}>
-      delete-tab
-    </button>
+  Sidebar: ({
+    onDeleteTab,
+    onRenameTab,
+  }: {
+    onDeleteTab?: (tab: { id: string; name: string; noteCount: number }) => void;
+    onRenameTab?: (tab: { id: string; name: string; noteCount: number }) => void;
+  }) => (
+    <>
+      <button type="button" onClick={() => onDeleteTab?.({ id: "t1", name: "Trabajo", noteCount: 4 })}>
+        delete-tab
+      </button>
+      <button type="button" onClick={() => onRenameTab?.({ id: "t1", name: "Trabajo", noteCount: 4 })}>
+        rename-tab
+      </button>
+    </>
   ),
 }));
 vi.mock("../components/notes/SearchBar", () => ({ SearchBar: () => null }));
@@ -162,5 +174,24 @@ describe("MainLayout desktop delete", () => {
       screen.getByRole("button", { name: "Mover a la papelera" }).click();
     });
     expect(noteState.deleteTab).toHaveBeenCalledWith("t1");
+  });
+
+  it("renames a space from the sidebar", async () => {
+    noteState.updateTab.mockResolvedValue(undefined);
+    renderLayout();
+
+    await act(async () => {
+      screen.getByText("rename-tab").click();
+    });
+    const input = screen.getByRole("textbox", { name: "Nombre del espacio" });
+    expect(input).toHaveValue("Trabajo");
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "Oficina" } });
+    });
+    await act(async () => {
+      screen.getByRole("button", { name: "Guardar" }).click();
+    });
+
+    expect(noteState.updateTab).toHaveBeenCalledWith("t1", "Oficina");
   });
 });

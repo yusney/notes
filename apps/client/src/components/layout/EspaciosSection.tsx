@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNoteStore } from "../../stores/useNoteStore";
 import { CreateTabDialog } from "../CreateTabDialog";
 import { DeleteTabDialog } from "../notes/DeleteTabDialog";
+import { RenameTabDialog } from "../notes/RenameTabDialog";
 import type { Tab } from "../../types";
 
 /**
@@ -26,9 +27,10 @@ export interface EspaciosSectionProps {
 }
 
 export function EspaciosSection({ onClose }: EspaciosSectionProps) {
-  const { tabs, activeTabId, setActiveTab, createTab, deleteTab } = useNoteStore();
+  const { tabs, activeTabId, setActiveTab, createTab, deleteTab, updateTab } = useNoteStore();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Tab | null>(null);
+  const [pendingRename, setPendingRename] = useState<Tab | null>(null);
 
   const handleSelectTab = (tabId: string) => {
     // Idempotent: tapping the active row skips the store call entirely
@@ -101,6 +103,15 @@ export function EspaciosSection({ onClose }: EspaciosSectionProps) {
                   </button>
                   <button
                     type="button"
+                    data-testid={`espacios-tab-${tab.id}-rename`}
+                    onClick={() => setPendingRename(tab)}
+                    aria-label={`Renombrar espacio ${tab.name}`}
+                    className="grid size-11 shrink-0 place-items-center text-text-secondary transition-colors hover:text-accent"
+                  >
+                    <span aria-hidden="true">✎</span>
+                  </button>
+                  <button
+                    type="button"
                     data-testid={`espacios-tab-${tab.id}-delete`}
                     onClick={() => setPendingDelete(tab)}
                     aria-label={`Eliminar espacio ${tab.name}`}
@@ -129,6 +140,15 @@ export function EspaciosSection({ onClose }: EspaciosSectionProps) {
         }}
         onClose={() => setPendingDelete(null)}
       />
+      {pendingRename && (
+        <RenameTabDialog
+          key={pendingRename.id}
+          open
+          currentName={pendingRename.name}
+          onRename={(name) => updateTab(pendingRename.id, name)}
+          onClose={() => setPendingRename(null)}
+        />
+      )}
     </div>
   );
 }

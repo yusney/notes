@@ -107,4 +107,15 @@ describe("Sidebar", () => {
     expect(onDeleteTab).toHaveBeenCalledWith(mockTabs[1]);
     expect(onTabSelect).not.toHaveBeenCalled();
   });
+
+  it("offers a rename button per space that does not select it", () => {
+    const onRenameTab = vi.fn();
+    const onTabSelect = vi.fn();
+    renderSidebar({ onRenameTab, onTabSelect });
+
+    fireEvent.click(screen.getByRole("button", { name: "Renombrar espacio Backend" }));
+
+    expect(onRenameTab).toHaveBeenCalledWith(mockTabs[1]);
+    expect(onTabSelect).not.toHaveBeenCalled();
+  });
 });

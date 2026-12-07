@@ -8,6 +8,7 @@ import { SearchBar } from "../components/notes/SearchBar";
 import { DeleteConfirmDialog } from "../components/notes/DeleteConfirmDialog";
 import type { Tab } from "../types";
 import { DeleteTabDialog } from "../components/notes/DeleteTabDialog";
+import { RenameTabDialog } from "../components/notes/RenameTabDialog";
 import { CreateTabDialog } from "../components/CreateTabDialog";
 import { TagFilter } from "../components/notes/TagFilter";
 import { ActiveFiltersBar } from "../components/notes/ActiveFiltersBar";
@@ -52,6 +53,7 @@ export function MainLayout() {
     fetchNote,
     createTab,
     deleteTab,
+    updateTab,
     createNote,
     updateNote,
     moveNoteToTab,
@@ -153,6 +155,7 @@ export function MainLayout() {
   // Space awaiting delete confirmation: deleting a space always warns,
   // because its notes go to the trash with it.
   const [pendingTabDelete, setPendingTabDelete] = useState<Tab | null>(null);
+  const [pendingTabRename, setPendingTabRename] = useState<Tab | null>(null);
 
   const [isCreateTabDialogOpen, setIsCreateTabDialogOpen] = useState(false);
 
@@ -306,6 +309,7 @@ export function MainLayout() {
             }}
             onCreateTab={handleCreateTab}
             onDeleteTab={setPendingTabDelete}
+            onRenameTab={setPendingTabRename}
             userName={user?.name}
             onLogout={logout}
           />
@@ -436,6 +440,16 @@ export function MainLayout() {
           }}
           onClose={() => setPendingTabDelete(null)}
         />
+
+        {pendingTabRename && (
+          <RenameTabDialog
+            key={pendingTabRename.id}
+            open
+            currentName={pendingTabRename.name}
+            onRename={(name) => updateTab(pendingTabRename.id, name)}
+            onClose={() => setPendingTabRename(null)}
+          />
+        )}
 
         <CreateTabDialog
           open={isCreateTabDialogOpen}
