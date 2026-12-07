@@ -2,11 +2,14 @@ using System.Text;
 using FluentValidation;
 using Ganss.Xss;
 using MediatR;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Notes.Application;
+using Notes.Api.Authentication;
+using Notes.Api.Mcp;
 using Notes.Api.Middleware;
 using Notes.Infrastructure;
 using Notes.Infrastructure.Persistence;
@@ -37,7 +40,11 @@ builder.Services.AddMemoryCache();
 // the config and have the middleware pick up the test values correctly.
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer();
+    .AddJwtBearer()
+    // Personal access tokens: only the MCP endpoint's policy names this scheme,
+    // so they are never accepted by the rest of the API (default is JWT).
+    .AddScheme<AuthenticationSchemeOptions, PersonalAccessTokenAuthenticationHandler>(
+        PersonalAccessTokenDefaults.Scheme, null);
 
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<IConfiguration>((options, config) =>
@@ -84,7 +91,20 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
         };
     });
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy(PersonalAccessTokenDefaults.Policy, policy => policy
+        .AddAuthenticationSchemes(PersonalAccessTokenDefaults.Scheme)
+        .RequireAuthenticatedUser()
+        .RequireClaim(PersonalAccessTokenDefaults.ScopeClaim, PersonalAccessTokenDefaults.ReadScope));
+});
+
+// ── MCP server (/mcp) ─────────────────────────────────────────────────────────
+// Stateless Streamable HTTP; tools run as the owner of the access token.
+builder.Services
+    .AddMcpServer()
+    .WithHttpTransport(options => options.Stateless = true)
+    .WithTools<NotesMcpTools>();
 
 // ── Trusted reverse proxies (Cloudflare → Traefik) ──────────────────────────
 // See ProxyTrust for which hops may rewrite the client identity and why.
@@ -178,6 +198,7 @@ app.UseStaticFiles();
 app.MapRazorPages();
 app.MapHealthChecks("/health");
 app.MapControllers();
+app.MapMcp("/mcp").RequireAuthorization(PersonalAccessTokenDefaults.Policy);
 
 // ── Auto-migrate on startup ───────────────────────────────────────────────────
 using (var scope = app.Services.CreateScope())

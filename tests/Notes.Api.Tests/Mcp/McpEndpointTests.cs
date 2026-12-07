@@ -1,0 +1,240 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using FluentAssertions;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+using Notes.Api.Tests.Controllers;
+
+namespace Notes.Api.Tests.Mcp;
+
+/// <summary>
+/// The MCP endpoint (/mcp) through a real MCP client: personal access tokens
+/// only, scoped to the token owner's notes, read-only tokens cannot create.
+/// </summary>
+public class McpEndpointTests : IClassFixture<NotesApiFactory>
+{
+    private readonly NotesApiFactory _factory;
+
+    public McpEndpointTests(NotesApiFactory factory) => _factory = factory;
+
+    [Fact]
+    public async Task ListsTheFourTools()
+    {
+        var (session, _) = await TrashApiTests.ClientWithTabAsync(_factory);
+        await using var mcp = await ConnectAsync(await CreateTokenAsync(session, canWrite: true));
+
+        var tools = await mcp.ListToolsAsync();
+
+        tools.Select(t => t.Name).Should().BeEquivalentTo("search_notes", "get_note", "list_spaces", "create_note");
+    }
+
+    [Fact]
+    public async Task CreatesANote_ThatTheAppSees_AndReadsItBack()
+    {
+        var (session, tabId) = await TrashApiTests.ClientWithTabAsync(_factory);
+        await using var mcp = await ConnectAsync(await CreateTokenAsync(session, canWrite: true));
+
+        var created = await mcp.CallToolAsync("create_note", new Dictionary<string, object?>
+        {
+            ["title"] = "Desde Claude",
+            ["content"] = "Primera línea\n\n<b>no es HTML</b> & más",
+        });
+
+        created.IsError.Should().NotBe(true, TextOf(created));
+        var noteId = JsonDocument.Parse(TextOf(created)).RootElement.GetProperty("id").GetString()!;
+
+        var inApp = await session.GetFromJsonAsync<JsonElement>($"/api/notes/{noteId}");
+        inApp.GetProperty("title").GetString().Should().Be("Desde Claude");
+        inApp.GetProperty("tabId").GetString().Should().Be(tabId);
+        inApp.GetProperty("content").GetString().Should()
+            .Be("<p>Primera línea</p><p>&lt;b&gt;no es HTML&lt;/b&gt; &amp; más</p>");
+
+        var read = await mcp.CallToolAsync("get_note", new Dictionary<string, object?> { ["id"] = noteId });
+        read.IsError.Should().NotBe(true);
+        var note = JsonDocument.Parse(TextOf(read)).RootElement;
+        note.GetProperty("title").GetString().Should().Be("Desde Claude");
+        note.GetProperty("content").GetString().Should().Be("Primera línea\n<b>no es HTML</b> & más");
+    }
+
+    [Fact]
+    public async Task CreatesANote_InTheSpaceNamed()
+    {
+        var (session, _) = await TrashApiTests.ClientWithTabAsync(_factory);
+        var tab = await (await session.PostAsJsonAsync("/api/tabs", new { name = "Trabajo" })).Content.ReadFromJsonAsync<JsonElement>();
+        await using var mcp = await ConnectAsync(await CreateTokenAsync(session, canWrite: true));
+
+        var created = await mcp.CallToolAsync("create_note", new Dictionary<string, object?>
+        {
+            ["title"] = "Reunión", ["content"] = "x", ["space"] = "trabajo",
+        });
+
+        created.IsError.Should().NotBe(true, TextOf(created));
+        var noteId = JsonDocument.Parse(TextOf(created)).RootElement.GetProperty("id").GetString()!;
+        var inApp = await session.GetFromJsonAsync<JsonElement>($"/api/notes/{noteId}");
+        inApp.GetProperty("tabId").GetString().Should().Be(tab.GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task CreateInAnUnknownSpace_IsAToolError()
+    {
+        var (session, _) = await TrashApiTests.ClientWithTabAsync(_factory);
+        await using var mcp = await ConnectAsync(await CreateTokenAsync(session, canWrite: true));
+
+        var created = await mcp.CallToolAsync("create_note", new Dictionary<string, object?>
+        {
+            ["title"] = "x", ["content"] = "x", ["space"] = "No existe",
+        });
+
+        created.IsError.Should().BeTrue();
+        TextOf(created).Should().Contain("No existe");
+    }
+
+    [Fact]
+    public async Task SearchesAndListsSpaces_OfTheTokenOwnerOnly()
+    {
+        var (owner, ownerTab) = await TrashApiTests.ClientWithTabAsync(_factory);
+        var (other, otherTab) = await TrashApiTests.ClientWithTabAsync(_factory);
+        await CreateNoteAsync(owner, ownerTab, "Receta de pan casero");
+        await CreateNoteAsync(other, otherTab, "Receta de pan ajena");
+        await using var mcp = await ConnectAsync(await CreateTokenAsync(owner, canWrite: false));
+
+        var found = await mcp.CallToolAsync("search_notes", new Dictionary<string, object?> { ["query"] = "pan" });
+
+        found.IsError.Should().NotBe(true, TextOf(found));
+        var results = JsonDocument.Parse(TextOf(found)).RootElement;
+        results.GetArrayLength().Should().Be(1);
+        results[0].GetProperty("title").GetString().Should().Be("Receta de pan casero");
+        results[0].GetProperty("space").GetString().Should().NotBeNullOrEmpty();
+
+        var spaces = JsonDocument.Parse(TextOf(await mcp.CallToolAsync("list_spaces"))).RootElement;
+        spaces.EnumerateArray().Select(s => s.GetProperty("id").GetString()).Should().Equal(ownerTab);
+    }
+
+    [Fact]
+    public async Task GetNote_OfAnotherUser_IsNotFound()
+    {
+        var (owner, _) = await TrashApiTests.ClientWithTabAsync(_factory);
+        var (other, otherTab) = await TrashApiTests.ClientWithTabAsync(_factory);
+        var foreignId = await CreateNoteAsync(other, otherTab, "Privada");
+        await using var mcp = await ConnectAsync(await CreateTokenAsync(owner, canWrite: true));
+
+        var read = await mcp.CallToolAsync("get_note", new Dictionary<string, object?> { ["id"] = foreignId });
+
+        read.IsError.Should().BeTrue();
+        TextOf(read).Should().NotContain("Privada");
+    }
+
+    [Fact]
+    public async Task ReadOnlyToken_CannotCreate()
+    {
+        var (session, tabId) = await TrashApiTests.ClientWithTabAsync(_factory);
+        await using var mcp = await ConnectAsync(await CreateTokenAsync(session, canWrite: false));
+
+        var created = await mcp.CallToolAsync("create_note", new Dictionary<string, object?>
+        {
+            ["title"] = "No debería", ["content"] = "x",
+        });
+
+        created.IsError.Should().BeTrue();
+        TextOf(created).Should().Contain("read-only");
+        var notes = await session.GetStringAsync($"/api/notes?tabId={tabId}");
+        notes.Should().NotContain("No debería");
+    }
+
+    [Fact]
+    public async Task RecordsWhenTheTokenWasLastUsed()
+    {
+        var (session, _) = await TrashApiTests.ClientWithTabAsync(_factory);
+        var token = await CreateTokenAsync(session, canWrite: false);
+
+        await using (var mcp = await ConnectAsync(token))
+            await mcp.ListToolsAsync();
+
+        var list = await session.GetFromJsonAsync<JsonElement>("/api/access-tokens");
+        list[0].GetProperty("lastUsedAt").ValueKind.Should().Be(JsonValueKind.String);
+    }
+
+    [Fact]
+    public async Task WithoutAToken_IsUnauthorized()
+    {
+        var resp = await PostInitializeAsync(_factory.CreateClient());
+        resp.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task WithAnUnknownToken_IsUnauthorized()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "ntk_notarealtoken");
+        (await PostInitializeAsync(client)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task WithTheAppSessionToken_IsUnauthorized()
+    {
+        var (session, _) = await TrashApiTests.ClientWithTabAsync(_factory);
+        (await PostInitializeAsync(session)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task ARevokedToken_StopsWorking()
+    {
+        var (session, _) = await TrashApiTests.ClientWithTabAsync(_factory);
+        var created = await (await session.PostAsJsonAsync("/api/access-tokens", new { name = "x", canWrite = true }))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", created.GetProperty("token").GetString());
+        (await PostInitializeAsync(client)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await session.DeleteAsync($"/api/access-tokens/{created.GetProperty("id").GetString()}");
+
+        (await PostInitializeAsync(client)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private async Task<McpClient> ConnectAsync(string token)
+    {
+        var transport = new HttpClientTransport(
+            new HttpClientTransportOptions
+            {
+                Endpoint = new Uri(_factory.Server.BaseAddress, "/mcp"),
+                TransportMode = HttpTransportMode.StreamableHttp,
+                AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = $"Bearer {token}" },
+            },
+            _factory.CreateClient());
+        return await McpClient.CreateAsync(transport);
+    }
+
+    private static async Task<string> CreateTokenAsync(HttpClient session, bool canWrite)
+    {
+        var resp = await session.PostAsJsonAsync("/api/access-tokens", new { name = "test", canWrite });
+        resp.EnsureSuccessStatusCode();
+        return (await resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+    }
+
+    private static async Task<string> CreateNoteAsync(HttpClient client, string tabId, string title)
+    {
+        var resp = await client.PostAsJsonAsync("/api/notes", new { tabId, title, content = "<p>texto</p>", language = "en" });
+        resp.EnsureSuccessStatusCode();
+        return (await resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+    }
+
+    private static Task<HttpResponseMessage> PostInitializeAsync(HttpClient client)
+    {
+        const string body = """
+            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
+            """;
+        var request = new HttpRequestMessage(HttpMethod.Post, "/mcp") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        return client.SendAsync(request);
+    }
+
+    private static string TextOf(CallToolResult result)
+        => string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+}
