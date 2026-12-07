@@ -38,6 +38,7 @@ vi.mock("../stores/useNoteStore", () => {
     activeTabId: null,
     activeNoteId: null,
     fetchTabs: vi.fn(),
+    syncDrafts: vi.fn().mockResolvedValue(0),
     fetchNotes: vi.fn(),
     createTab: vi.fn(),
     createNote: vi.fn(),
