@@ -63,8 +63,8 @@ public sealed class ApplicationDbContext : DbContext, IUnitOfWork
 
     private async Task<int> SaveWithChangeSeqAsync(bool acceptAllChangesOnSuccess, bool sync, CancellationToken ct)
     {
-        var changed = CollectSyncChanges();
-        if (changed.Count == 0)
+        var (changed, deletedUsers) = CollectSyncChanges();
+        if (changed.Count == 0 && deletedUsers.Count == 0)
             return sync ? base.SaveChanges(acceptAllChangesOnSuccess) : await base.SaveChangesAsync(acceptAllChangesOnSuccess, ct);
 
         IDbContextTransaction? ownTransaction = null;
@@ -91,6 +91,27 @@ public sealed class ApplicationDbContext : DbContext, IUnitOfWork
                     entry.Property(SyncColumns.ChangeSeq).CurrentValue = number;
             }
             SyncTombstones.AddRange(tombstones);
+
+            if (relational)
+            {
+                // Deleting a tag removes its links by cascade in the database,
+                // without loading the notes: count it as a change of each note.
+                foreach (var (entry, userId, type, id) in changed)
+                {
+                    if (type == SyncTombstone.TagType && entry.State == EntityState.Deleted && numbers[userId] > 0)
+                        await ExecuteAsync(
+                            """UPDATE "Notes" SET "ChangeSeq" = @seq WHERE "Id" IN (SELECT "NoteId" FROM "NoteTags" WHERE "TagId" = @id)""",
+                            id, numbers[userId], sync, ct);
+                }
+                // An account deleted for good takes its deletion records with it.
+                foreach (var userId in deletedUsers)
+                    await ExecuteAsync("""DELETE FROM "SyncTombstones" WHERE "UserId" = @id""", userId, null, sync, ct);
+            }
+            else
+            {
+                foreach (var userId in deletedUsers)
+                    SyncTombstones.RemoveRange(SyncTombstones.Where(t => t.UserId == userId));
+            }
 
             var result = sync ? base.SaveChanges(acceptAllChangesOnSuccess) : await base.SaveChangesAsync(acceptAllChangesOnSuccess, ct);
             if (ownTransaction is not null)
@@ -123,7 +144,7 @@ public sealed class ApplicationDbContext : DbContext, IUnitOfWork
     /// notes whose tags changed. A user being added gets number 1 here; a user
     /// being deleted takes everything with them, so nothing is stamped.
     /// </summary>
-    private List<(EntityEntry Entry, Guid UserId, string Type, Guid Id)> CollectSyncChanges()
+    private (List<(EntityEntry Entry, Guid UserId, string Type, Guid Id)> Changed, HashSet<Guid> DeletedUsers) CollectSyncChanges()
     {
         ChangeTracker.DetectChanges();
         var deletedUsers = ChangeTracker.Entries<User>()
@@ -154,7 +175,7 @@ public sealed class ApplicationDbContext : DbContext, IUnitOfWork
                 changed.Add((noteEntry, noteEntry.Entity.UserId, SyncTombstone.NoteType, noteEntry.Entity.Id));
         }
 
-        return changed.Where(c => !deletedUsers.Contains(c.Item2)).ToList();
+        return (changed.Where(c => !deletedUsers.Contains(c.Item2)).ToList(), deletedUsers);
     }
 
     private async Task<long> NextSeqAsync(Guid userId, bool sync, CancellationToken ct)
@@ -178,6 +199,26 @@ public sealed class ApplicationDbContext : DbContext, IUnitOfWork
         var value = sync ? command.ExecuteScalar() : await command.ExecuteScalarAsync(ct);
         // No such user: 0, and the save itself fails on the foreign key.
         return value is long seq ? seq : 0L;
+    }
+
+    /// <summary>Runs <paramref name="sql"/> (parameters @id and, if given, @seq) in the save's transaction.</summary>
+    private async Task ExecuteAsync(string sql, Guid id, long? seq, bool sync, CancellationToken ct)
+    {
+        await using var command = Database.GetDbConnection().CreateCommand();
+        command.Transaction = Database.CurrentTransaction!.GetDbTransaction();
+        command.CommandText = sql;
+        AddParameter(command, "id", id);
+        if (seq is long value) AddParameter(command, "seq", value);
+        if (sync) command.ExecuteNonQuery();
+        else await command.ExecuteNonQueryAsync(ct);
+    }
+
+    private static void AddParameter(DbCommand command, string name, object value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
     }
 
     // The in-memory provider (API tests) has no transactions or row locks.

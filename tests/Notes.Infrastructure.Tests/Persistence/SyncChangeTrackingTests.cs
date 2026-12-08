@@ -189,4 +189,41 @@ public sealed class SyncChangeTrackingTests
         seqs.Should().OnlyHaveUniqueItems().And.OnlyContain(v => v > before);
         (await UserSeqAsync(s.UserId)).Should().Be(before + notes.Count);
     }
+
+    [Fact]
+    public async Task DeletingATag_GivesTheNotesThatHadItAHigherNumber()
+    {
+        var s = await SeedAsync();
+        await ChangeNoteAsync(s.Note.Id, (n, db) => n.AddTag(db.Tags.Single(t => t.Id == s.Tag.Id)));
+        var before = await NoteSeqAsync(s.Note.Id);
+
+        // Deleting only the tag (the links go by cascade in the database).
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.Tags.Remove(await db.Tags.SingleAsync(t => t.Id == s.Tag.Id));
+            await db.SaveChangesAsync();
+        }
+
+        (await NoteSeqAsync(s.Note.Id)).Should().BeGreaterThan(before).And.Be(await UserSeqAsync(s.UserId));
+    }
+
+    [Fact]
+    public async Task DeletingTheAccount_RemovesItsTombstones()
+    {
+        var s = await SeedAsync();
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.Notes.Remove(await db.Notes.SingleAsync(n => n.Id == s.Note.Id));
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.Users.Remove(await db.Users.SingleAsync(u => u.Id == s.UserId));
+            await db.SaveChangesAsync();
+        }
+
+        await using var check = _fixture.CreateDbContext();
+        (await check.SyncTombstones.AnyAsync(t => t.UserId == s.UserId)).Should().BeFalse();
+    }
 }
