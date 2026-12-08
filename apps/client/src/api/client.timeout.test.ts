@@ -41,4 +41,54 @@ describe("api client without network", () => {
 
     expect(useConnectivityStore.getState().isOffline).toBe(false);
   });
+
+  it("while offline, only one request at a time checks the connection; the rest fail at once", async () => {
+    vi.useFakeTimers();
+    useConnectivityStore.setState({ isOffline: true });
+    global.fetch = vi.fn((_url: string, init?: RequestInit) =>
+      new Promise((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }),
+    ) as unknown as typeof fetch;
+
+    const check = client.get("/api/tabs");
+    const checkAssertion = expect(check).rejects.toBeInstanceOf(NetworkError);
+    await expect(client.get("/api/notes")).rejects.toBeInstanceOf(NetworkError);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+    await checkAssertion;
+  });
+
+  it("a slow API (answering after 5 s) still brings the app back online", async () => {
+    vi.useFakeTimers();
+    useConnectivityStore.setState({ isOffline: true });
+    global.fetch = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise((resolve, reject) => {
+          const t = setTimeout(() => resolve({ ok: true, status: 200, json: async () => [] }), 5_000);
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(t);
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        }),
+    ) as unknown as typeof fetch;
+
+    const check = client.get("/api/tabs").catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await check;
+
+    expect(useConnectivityStore.getState().isOffline).toBe(false);
+  });
+
+  it("once a check gets an answer, requests go out normally again", async () => {
+    useConnectivityStore.setState({ isOffline: true });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] }) as unknown as typeof fetch;
+
+    await client.get("/api/tabs");
+    await Promise.all([client.get("/api/notes"), client.get("/api/tags")]);
+
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+    expect(useConnectivityStore.getState().isOffline).toBe(false);
+  });
 });

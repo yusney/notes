@@ -17,6 +17,8 @@ interface Vault {
 let vault: Vault;
 let online: boolean;
 let refreshStatus: number;
+// While set, requests wait for it: a network that is connected but answers late.
+let slowNetwork: Promise<void> | null;
 
 function cacheFor(userId: string) {
   return JSON.stringify({ userId, user: { ...USER, id: userId }, tabs: [], notes: {}, lists: {}, savedAt: "" });
@@ -27,8 +29,10 @@ beforeEach(() => {
   vault = { token: "rt-1", cache: null, drafts: null };
   online = false;
   refreshStatus = 200;
+  slowNetwork = null;
   useConnectivityStore.setState({ isOffline: false });
   global.fetch = vi.fn(async (url: string) => {
+    if (slowNetwork) await slowNetwork;
     if (!online) throw new TypeError("Failed to fetch");
     if (url.endsWith("/api/auth/refresh")) {
       return refreshStatus === 200
@@ -199,5 +203,82 @@ describe("useAuthStore without network", () => {
     await useAuthStore.getState().initialize();
 
     expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, isSessionPending: true });
+  });
+
+  it("a logout during a token save leaves no token on the device", async () => {
+    // Vault commands run in parallel natively: a slow save must not land
+    // after the delete that logout sends meanwhile.
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "save_token") {
+        await new Promise((r) => setTimeout(r, 30));
+        vault.token = (args as { token: string }).token;
+        return undefined;
+      }
+      if (cmd === "delete_token") {
+        vault.token = null;
+        return undefined;
+      }
+      if (cmd === "load_token") return vault.token;
+      return undefined;
+    });
+    online = true;
+    useAuthStore.setState({ user: USER, accessToken: "access-1", isAuthenticated: true, isInitialized: true });
+
+    const refresh = useAuthStore.getState().refreshAccessToken();
+    await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([c]) => c === "save_token")).toBe(true));
+    await useAuthStore.getState().logout();
+    await refresh;
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(vault.token).toBeNull();
+  });
+
+  it("with a saved copy the app opens at once, without waiting for a slow server", async () => {
+    vault.cache = cacheFor("u1");
+    let answer!: () => void;
+    slowNetwork = new Promise((resolve) => { answer = resolve; });
+    online = true;
+
+    const starting = useAuthStore.getState().initialize();
+
+    await vi.waitFor(() => expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, isInitialized: true, user: { id: "u1" } }));
+    expect(useAuthStore.getState().accessToken).toBeNull();
+
+    // The server answers later: the session is renewed in the background.
+    answer();
+    await starting;
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, accessToken: "access-2", user: { id: "u1" } });
+    expect(vault.token).toBe("rt-2");
+  });
+
+  it("opening at once from the copy still signs out when the server later rejects the session", async () => {
+    vault.cache = cacheFor("u1");
+    let answer!: () => void;
+    slowNetwork = new Promise((resolve) => { answer = resolve; });
+    online = true;
+    refreshStatus = 401;
+
+    const starting = useAuthStore.getState().initialize();
+    await vi.waitFor(() => expect(useAuthStore.getState().isAuthenticated).toBe(true));
+
+    answer();
+    await starting;
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, user: null });
+    expect(vault.token).toBeNull();
+    expect(vault.cache).toBeNull();
+  });
+
+  it("without a saved copy, starting still waits for the server", async () => {
+    let answer!: () => void;
+    slowNetwork = new Promise((resolve) => { answer = resolve; });
+    online = true;
+
+    const starting = useAuthStore.getState().initialize();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, isInitialized: false });
+
+    answer();
+    await starting;
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, user: { id: "u1" } });
   });
 });
