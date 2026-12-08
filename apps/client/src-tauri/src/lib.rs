@@ -52,69 +52,123 @@ fn get_stronghold(app: &tauri::AppHandle) -> Result<&Stronghold, String> {
 /// Saves the refresh token in the encrypted Stronghold vault.
 #[tauri::command]
 async fn save_token(app: tauri::AppHandle, token: String) -> Result<(), String> {
-    let sh = get_stronghold(&app)?;
-    vault::vault_save(sh, vault::VAULT_KEY_REFRESH_TOKEN, &token)
+    // The encrypted snapshot is rewritten on every write: keep that
+    // blocking work off the async workers and the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let sh = get_stronghold(&app)?;
+        vault::vault_save(sh, vault::VAULT_KEY_REFRESH_TOKEN, &token)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Loads the refresh token from the encrypted Stronghold vault.
 /// Returns `None` if no token has been persisted yet.
 #[tauri::command]
 async fn load_token(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let sh = get_stronghold(&app)?;
-    vault::vault_load(sh, vault::VAULT_KEY_REFRESH_TOKEN)
-        .map(|opt| opt.and_then(|b| String::from_utf8(b).ok()))
+    // The encrypted snapshot is rewritten on every write: keep that
+    // blocking work off the async workers and the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let sh = get_stronghold(&app)?;
+        vault::vault_load(sh, vault::VAULT_KEY_REFRESH_TOKEN)
+            .map(|opt| opt.and_then(|b| String::from_utf8(b).ok()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Deletes the refresh token from the encrypted Stronghold vault.
 /// Idempotent — never errors on a missing entry.
 #[tauri::command]
 async fn delete_token(app: tauri::AppHandle) -> Result<(), String> {
-    let sh = get_stronghold(&app)?;
-    vault::vault_delete(sh, vault::VAULT_KEY_REFRESH_TOKEN)
+    // The encrypted snapshot is rewritten on every write: keep that
+    // blocking work off the async workers and the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let sh = get_stronghold(&app)?;
+        vault::vault_delete(sh, vault::VAULT_KEY_REFRESH_TOKEN)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Saves the JSON map of unsynced note drafts in the encrypted vault.
 #[tauri::command]
 async fn save_note_drafts(app: tauri::AppHandle, drafts: String) -> Result<(), String> {
-    let sh = get_stronghold(&app)?;
-    vault::vault_save(sh, vault::VAULT_KEY_NOTE_DRAFTS, &drafts)
+    // The encrypted snapshot is rewritten on every write: keep that
+    // blocking work off the async workers and the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let sh = get_stronghold(&app)?;
+        vault::vault_save(sh, vault::VAULT_KEY_NOTE_DRAFTS, &drafts)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Loads the JSON map of unsynced note drafts, or `None` when there are none.
 #[tauri::command]
 async fn load_note_drafts(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let sh = get_stronghold(&app)?;
-    vault::vault_load(sh, vault::VAULT_KEY_NOTE_DRAFTS)
-        .map(|opt| opt.and_then(|b| String::from_utf8(b).ok()))
+    // The encrypted snapshot is rewritten on every write: keep that
+    // blocking work off the async workers and the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let sh = get_stronghold(&app)?;
+        vault::vault_load(sh, vault::VAULT_KEY_NOTE_DRAFTS)
+            .map(|opt| opt.and_then(|b| String::from_utf8(b).ok()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Deletes every note draft (explicit logout). Idempotent.
 #[tauri::command]
 async fn delete_note_drafts(app: tauri::AppHandle) -> Result<(), String> {
-    let sh = get_stronghold(&app)?;
-    vault::vault_delete(sh, vault::VAULT_KEY_NOTE_DRAFTS)
+    // The encrypted snapshot is rewritten on every write: keep that
+    // blocking work off the async workers and the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let sh = get_stronghold(&app)?;
+        vault::vault_delete(sh, vault::VAULT_KEY_NOTE_DRAFTS)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Saves the offline copy (profile, spaces, notes) in the encrypted vault.
 #[tauri::command]
 async fn save_offline_cache(app: tauri::AppHandle, cache: String) -> Result<(), String> {
-    let sh = get_stronghold(&app)?;
-    vault::vault_save(sh, vault::VAULT_KEY_OFFLINE_CACHE, &cache)
+    // The encrypted snapshot is rewritten on every write: keep that
+    // blocking work off the async workers and the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let sh = get_stronghold(&app)?;
+        vault::vault_save(sh, vault::VAULT_KEY_OFFLINE_CACHE, &cache)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Loads the offline copy, or `None` when there is none.
 #[tauri::command]
 async fn load_offline_cache(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let sh = get_stronghold(&app)?;
-    vault::vault_load(sh, vault::VAULT_KEY_OFFLINE_CACHE)
-        .map(|opt| opt.and_then(|b| String::from_utf8(b).ok()))
+    // The encrypted snapshot is rewritten on every write: keep that
+    // blocking work off the async workers and the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let sh = get_stronghold(&app)?;
+        vault::vault_load(sh, vault::VAULT_KEY_OFFLINE_CACHE)
+            .map(|opt| opt.and_then(|b| String::from_utf8(b).ok()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Deletes the offline copy (logout, account deletion). Idempotent.
 #[tauri::command]
 async fn delete_offline_cache(app: tauri::AppHandle) -> Result<(), String> {
-    let sh = get_stronghold(&app)?;
-    vault::vault_delete(sh, vault::VAULT_KEY_OFFLINE_CACHE)
+    // The encrypted snapshot is rewritten on every write: keep that
+    // blocking work off the async workers and the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let sh = get_stronghold(&app)?;
+        vault::vault_delete(sh, vault::VAULT_KEY_OFFLINE_CACHE)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Called by the frontend when the user chooses "Minimize to tray".

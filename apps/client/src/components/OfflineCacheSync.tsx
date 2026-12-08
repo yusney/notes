@@ -46,6 +46,9 @@ export function OfflineCacheSync() {
       if (s.offlineNotes !== prev.offlineNotes || s.offlineLists !== prev.offlineLists || s.tabs !== prev.tabs) schedule();
     });
     const stopAuth = useAuthStore.subscribe((s, prev) => {
+      // Signing out deletes the copy from the vault: the next one must be
+      // written even if it is identical.
+      if (s.isAuthenticated !== prev.isAuthenticated || s.user?.id !== prev.user?.id) lastSaved = null;
       if (s.user !== prev.user) schedule();
     });
     return () => {

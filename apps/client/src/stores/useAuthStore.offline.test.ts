@@ -200,4 +200,32 @@ describe("useAuthStore without network", () => {
 
     expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, isSessionPending: true });
   });
+
+  it("a logout during a token save leaves no token on the device", async () => {
+    // Vault commands run in parallel natively: a slow save must not land
+    // after the delete that logout sends meanwhile.
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "save_token") {
+        await new Promise((r) => setTimeout(r, 30));
+        vault.token = (args as { token: string }).token;
+        return undefined;
+      }
+      if (cmd === "delete_token") {
+        vault.token = null;
+        return undefined;
+      }
+      if (cmd === "load_token") return vault.token;
+      return undefined;
+    });
+    online = true;
+    useAuthStore.setState({ user: USER, accessToken: "access-1", isAuthenticated: true, isInitialized: true });
+
+    const refresh = useAuthStore.getState().refreshAccessToken();
+    await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([c]) => c === "save_token")).toBe(true));
+    await useAuthStore.getState().logout();
+    await refresh;
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(vault.token).toBeNull();
+  });
 });

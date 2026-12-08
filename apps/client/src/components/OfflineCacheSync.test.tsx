@@ -109,4 +109,18 @@ describe("OfflineCacheSync", () => {
 
     expect(writes()).toBe(1);
   });
+
+  it("after signing out and in again, the same copy is written again", async () => {
+    render(<OfflineCacheSync />);
+    act(() => useNoteStore.setState({ offlineNotes: { a: note("a", "<p>x</p>") }, offlineLists: { all: ["a"] } }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS); });
+
+    // Logout deleted the copy from the vault; the same user signs in again.
+    act(() => useAuthStore.setState({ user: null, isAuthenticated: false }));
+    act(() => useAuthStore.setState({ user: USER, isAuthenticated: true }));
+    act(() => useNoteStore.setState({ offlineNotes: { a: note("a", "<p>x</p>") }, offlineLists: { all: ["a"] } }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS); });
+
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "save_offline_cache")).toHaveLength(2);
+  });
 });

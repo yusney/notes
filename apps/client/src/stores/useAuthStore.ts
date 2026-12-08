@@ -11,16 +11,27 @@ import { clearOfflineCache, loadOfflineCache } from "../lib/offlineCache";
 // It never touches localStorage or any file on disk in plaintext.
 // The access token always lives in memory only — never persisted.
 
+// Vault commands run in parallel natively: token operations go one at a
+// time, in the order they were asked, so a slow save can never land after
+// the delete of a logout that came later.
+let tokenQueue: Promise<unknown> = Promise.resolve();
+
+function inTokenOrder<T>(operation: () => Promise<T>): Promise<T> {
+  const run = tokenQueue.then(operation, operation);
+  tokenQueue = run.catch(() => undefined);
+  return run;
+}
+
 async function persistToken(refreshToken: string): Promise<void> {
-  await invoke("save_token", { token: refreshToken });
+  await inTokenOrder(() => invoke("save_token", { token: refreshToken }));
 }
 
 async function restoreToken(): Promise<string | null> {
-  return invoke<string | null>("load_token");
+  return inTokenOrder(() => invoke<string | null>("load_token"));
 }
 
 async function clearToken(): Promise<void> {
-  await invoke("delete_token");
+  await inTokenOrder(() => invoke("delete_token"));
 }
 
 // ─── Raw refresh — plain fetch, bypasses the API client interceptor ──────────
