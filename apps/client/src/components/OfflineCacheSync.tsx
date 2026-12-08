@@ -8,6 +8,12 @@ import type { Note } from "../types";
 export const SAVE_DELAY_MS = 3_000;
 
 /**
+ * The first copy after opening the app (or signing in) is saved sooner: on
+ * mobile the user may leave the app a moment later.
+ */
+export const FIRST_SAVE_DELAY_MS = 500;
+
+/**
  * Saves the signed-in user's offline copy (profile, spaces, notes and lists)
  * to the encrypted vault whenever it changes. Renders nothing.
  */
@@ -39,8 +45,21 @@ export function OfflineCacheSync() {
 
     function schedule() {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(save, SAVE_DELAY_MS);
+      timer = setTimeout(save, lastSaved === null ? FIRST_SAVE_DELAY_MS : SAVE_DELAY_MS);
     }
+
+    // Android pauses timers once the app is in the background, and closing it
+    // from the recent apps then loses a scheduled save: save it right away.
+    function flush() {
+      if (!timer) return;
+      clearTimeout(timer);
+      save();
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === "hidden") flush();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", flush);
 
     const stopNotes = useNoteStore.subscribe((s, prev) => {
       if (s.offlineNotes !== prev.offlineNotes || s.offlineLists !== prev.offlineLists || s.tabs !== prev.tabs) schedule();
@@ -54,6 +73,8 @@ export function OfflineCacheSync() {
     return () => {
       stopNotes();
       stopAuth();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", flush);
       if (timer) clearTimeout(timer);
     };
   }, []);
