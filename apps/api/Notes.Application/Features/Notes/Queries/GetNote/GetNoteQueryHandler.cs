@@ -27,6 +27,7 @@ public class GetNoteQueryHandler : IRequestHandler<GetNoteQuery, Result<NoteDeta
             note.UpdatedAt,
             note.Tags.Select(t => new TagDto(t.Id, t.Name)).ToList(),
             note.IsFavorite,
-            note.FavoritedAt));
+            note.FavoritedAt,
+            note.Version));
     }
 }

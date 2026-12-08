@@ -14,6 +14,7 @@ public record NoteDetailDto(
     DateTime? UpdatedAt,
     List<TagDto> Tags,
     bool IsFavorite = false,
-    DateTime? FavoritedAt = null);
+    DateTime? FavoritedAt = null,
+    int Version = 1);
 
 public record GetNoteQuery(Guid NoteId, Guid UserId) : IRequest<Result<NoteDetailDto>>;

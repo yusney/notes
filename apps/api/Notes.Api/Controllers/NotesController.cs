@@ -87,12 +87,16 @@ public class NotesController : ControllerBase
         if (userId == Guid.Empty) return Unauthorized();
 
         var result = await _mediator.Send(
-            new UpdateNoteCommand(id, userId, request.Title, request.Content, request.TagNames), ct);
+            new UpdateNoteCommand(id, userId, request.Title, request.Content, request.TagNames, request.BaseVersion), ct);
 
-        if (!result.IsSuccess)
-            return NotFound(new { errors = result.Errors });
-
-        return NoContent();
+        return result.Status switch
+        {
+            UpdateNoteStatus.Updated => Ok(new { version = result.Version }),
+            // The note changed since the client loaded it: nothing was saved;
+            // the stored note comes back so the client can resolve the conflict.
+            UpdateNoteStatus.Conflict => Conflict(new { errors = result.Errors, current = result.Current }),
+            _ => NotFound(new { errors = result.Errors }),
+        };
     }
 
     // DELETE /api/notes/{id}
@@ -242,10 +246,15 @@ public record CreateNoteRequest(
     string Language,
     List<string>? TagNames = null);
 
+/// <param name="BaseVersion">
+/// Version of the note the edit is based on. When set and the note has moved
+/// on, the save is rejected with 409. Omitted by older clients (last save wins).
+/// </param>
 public record UpdateNoteRequest(
     string Title,
     string Content,
-    List<string>? TagNames = null);
+    List<string>? TagNames = null,
+    int? BaseVersion = null);
 
 public record CreateShareLinkRequest(DateTime? ExpiresAt = null);
 

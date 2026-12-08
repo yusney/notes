@@ -54,6 +54,12 @@ internal sealed class NoteConfiguration : IEntityTypeConfiguration<Note>
 
         builder.Property(n => n.UpdatedAt);
 
+        // Concurrency token: an UPDATE only applies if the row still has the
+        // version it was read with, so two simultaneous saves cannot both win.
+        builder.Property(n => n.Version)
+            .IsRequired()
+            .IsConcurrencyToken();
+
         builder.Property(n => n.IsFavorite)
             .IsRequired()
             .HasDefaultValue(false);
