@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { AndroidShareReceiver } from "./components/AndroidShareReceiver";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { ConnectivityNotice } from "./components/ConnectivityNotice";
 import { OfflineCacheSync } from "./components/OfflineCacheSync";
 import { AuthProvider, RequireAuth } from "./components/auth/AuthProvider";
 import { RouteSuspenseFallback } from "./components/router/RouteSuspenseFallback";
@@ -198,6 +199,7 @@ export default function App() {
       {isTauriApp && <UpdateBanner />}
       <AuthProvider>
         <OfflineCacheSync />
+        <ConnectivityNotice />
         <AndroidShareReceiver />
         <AppRoutes />
       </AuthProvider>
