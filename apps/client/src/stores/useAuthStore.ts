@@ -263,6 +263,18 @@ export const useAuthStore = create<AuthState>((set, get) => {
     set({ user, accessToken: tokens.accessToken, isAuthenticated: true, isSessionPending: false, isInitialized: true });
   }
 
+  /**
+   * Enters the app as the user of the saved copy while the saved session is
+   * still being checked. Does nothing once the check has settled the start
+   * (it then decides what to show) or the session changed meanwhile. If the
+   * server later rejects the session, `applyRestore` signs out as usual.
+   */
+  async function openFromCopy(generation: number): Promise<void> {
+    const cache = await loadOfflineCache();
+    if (!cache || generation !== sessionGeneration || get().isInitialized) return;
+    set({ user: cache.user, isAuthenticated: true, isSessionPending: false, isInitialized: true });
+  }
+
   return {
   user: null,
   accessToken: null,
@@ -284,11 +296,16 @@ export const useAuthStore = create<AuthState>((set, get) => {
     // If another caller's refresh is already in flight, our loader below is
     // never invoked; keep a config failure from becoming an unhandled rejection.
     configReady.catch(() => {});
+    const generation = sessionGeneration;
     const outcome = await refreshSession(async () => {
       const [, token] = await Promise.all([
         configReady,
         restoreToken().catch(() => null),
       ]);
+      // A saved session with a saved copy opens at once; the server check
+      // below runs in the background (a connected but silent network takes
+      // the full request timeout to fail).
+      if (token) void openFromCopy(generation);
       return token;
     });
 
