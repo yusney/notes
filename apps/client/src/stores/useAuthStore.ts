@@ -2,7 +2,8 @@ import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import type { User, AuthTokens } from "../types";
 import { clearDrafts } from "../lib/noteDrafts";
-import { ApiClientError, createApiClient, getApiBaseUrl, loadRuntimeConfig } from "../api/client";
+import { ApiClientError, createApiClient, fetchWithTimeout, getApiBaseUrl, loadRuntimeConfig } from "../api/client";
+import { clearOfflineCache, loadOfflineCache } from "../lib/offlineCache";
 
 // ─── OS Keychain access via Tauri commands ────────────────────────────────────
 // The refresh token is stored in the OS keychain (Keychain on macOS,
@@ -24,17 +25,21 @@ async function clearToken(): Promise<void> {
 
 // ─── Raw refresh — plain fetch, bypasses the API client interceptor ──────────
 // This prevents the 401-retry loop that would happen if we used apiClient here.
-async function rawRefresh(refreshToken: string): Promise<AuthTokens | null> {
+// "offline": no answer, or the server failed (5xx, 429). Only an answer that
+// refuses the token is "rejected": a missing network must never delete the
+// session saved on the device.
+async function rawRefresh(refreshToken: string): Promise<AuthTokens | "rejected" | "offline"> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/auth/refresh`, {
+    const res = await fetchWithTimeout(`${getApiBaseUrl()}/api/auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token: refreshToken }),
     });
-    if (!res.ok) return null;
-    return res.json() as Promise<AuthTokens>;
+    if (res.status >= 500 || res.status === 429) return "offline";
+    if (!res.ok) return "rejected";
+    return (await res.json()) as AuthTokens;
   } catch {
-    return null;
+    return "offline";
   }
 }
 
@@ -49,6 +54,7 @@ type RefreshOutcome =
   | { status: "superseded" }
   | { status: "unavailable" }
   | { status: "rejected" }
+  | { status: "offline" }
   | { status: "refreshed"; tokens: AuthTokens };
 
 let refreshInFlight: Promise<RefreshOutcome> | null = null;
@@ -81,9 +87,11 @@ function refreshSession(
     }
     if (!refreshToken) return { status: "no-token" };
 
-    const tokens = await rawRefresh(refreshToken);
+    const result = await rawRefresh(refreshToken);
     if (generation !== sessionGeneration) return { status: "superseded" };
-    if (!tokens?.accessToken) return { status: "rejected" };
+    if (result === "offline") return { status: "offline" };
+    if (result === "rejected" || !result?.accessToken) return { status: "rejected" };
+    const tokens = result;
 
     // Rotate refresh token if the server issued a new one. If the vault is
     // unavailable (e.g. no OS secure store), keep the session in memory: the
@@ -105,17 +113,25 @@ function refreshSession(
 }
 
 // ─── Raw profile fetch ────────────────────────────────────────────────────────
-async function fetchProfile(accessToken: string): Promise<User | null> {
+// "offline" when there was no answer or the server failed; null when the
+// server refused the token.
+async function fetchProfileResult(accessToken: string): Promise<User | null | "offline"> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/user/profile`, {
+    const res = await fetchWithTimeout(`${getApiBaseUrl()}/api/user/profile`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
+    if (res.status >= 500 || res.status === 429) return "offline";
     if (!res.ok) return null;
     const data = await res.json();
     return { ...data, name: data.displayName ?? data.name ?? data.email } as User;
   } catch {
-    return null;
+    return "offline";
   }
+}
+
+async function fetchProfile(accessToken: string): Promise<User | null> {
+  const user = await fetchProfileResult(accessToken);
+  return user === "offline" ? null : user;
 }
 
 // ─── Store interface ──────────────────────────────────────────────────────────
@@ -153,6 +169,12 @@ interface AuthState {
    */
   deleteAccount: (password?: string) => Promise<DeleteAccountResult>;
   refreshAccessToken: () => Promise<void>;
+  /**
+   * Tries again to reach the API after starting or running offline: restores
+   * the session (fresh access token, profile) or, if the server rejects it,
+   * ends it. Does nothing while the session is already live.
+   */
+  retryConnection: () => Promise<void>;
   clearError: () => void;
 }
 
@@ -167,7 +189,52 @@ const DELETE_ACCOUNT_ERRORS: Record<string, string> = {
     "No se pudo eliminar la cuenta porque cambió al mismo tiempo. Intentá de nuevo.",
 };
 
-export const useAuthStore = create<AuthState>((set, get) => ({
+export const useAuthStore = create<AuthState>((set, get) => {
+  /**
+   * Applies the result of restoring the saved session. Without network the
+   * session stays on the device: the app opens with the saved copy's user
+   * (no access token until the network returns) or, with no copy, waits on
+   * the "Sin conexión" screen.
+   */
+  async function applyRestore(outcome: RefreshOutcome): Promise<void> {
+    if (outcome.status === "superseded") return;
+    if (outcome.status === "offline") {
+      const cache = await loadOfflineCache();
+      if (cache) set({ user: cache.user, isAuthenticated: true });
+      set({ isInitialized: true });
+      return;
+    }
+    if (outcome.status === "rejected") {
+      // The server refused the token: clear it and show login.
+      await clearToken();
+      set({ user: null, accessToken: null, isAuthenticated: false, isInitialized: true });
+      return;
+    }
+    if (outcome.status !== "refreshed") {
+      set({ isInitialized: true });
+      return;
+    }
+    const { tokens } = outcome;
+    const user = await fetchProfileResult(tokens.accessToken);
+    if (user === "offline") {
+      // The session is valid; only the profile could not be read.
+      const cache = await loadOfflineCache();
+      set({
+        accessToken: tokens.accessToken,
+        ...(cache ? { user: cache.user, isAuthenticated: true } : {}),
+        isInitialized: true,
+      });
+      return;
+    }
+    if (!user) {
+      await clearToken();
+      set({ user: null, accessToken: null, isAuthenticated: false, isInitialized: true });
+      return;
+    }
+    set({ user, accessToken: tokens.accessToken, isAuthenticated: true, isInitialized: true });
+  }
+
+  return {
   user: null,
   accessToken: null,
   isAuthenticated: false,
@@ -195,30 +262,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return token;
     });
 
-    if (outcome.status === "rejected") {
-      // Stale token — clear it and show login
-      await clearToken();
-    }
-    if (outcome.status !== "refreshed") {
-      set({ isInitialized: true });
-      return;
-    }
-    const { tokens } = outcome;
-
-    // Fetch user profile with the fresh access token
-    const user = await fetchProfile(tokens.accessToken);
-    if (!user) {
-      await clearToken();
-      set({ isInitialized: true });
-      return;
-    }
-
-    set({
-      user,
-      accessToken: tokens.accessToken,
-      isAuthenticated: true,
-      isInitialized: true,
-    });
+    await applyRestore(outcome);
   },
 
   login: async (email, password, rememberMe = false) => {
@@ -354,6 +398,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Drafts are wiped only on an explicit logout, not when the session
     // expires: unsynced text must survive a re-login.
     await clearDrafts().catch(() => undefined);
+    await clearOfflineCache().catch(() => undefined);
     await get().clearSession();
   },
 
@@ -403,6 +448,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       throw new ApiClientError(message, res.status);
     }
+    await clearOfflineCache().catch(() => undefined);
     await get().clearSession();
     return "deleted";
   },
@@ -413,15 +459,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const outcome = await refreshSession();
     // The session this refresh belonged to has ended or been replaced.
     if (outcome.status === "superseded") return;
+    // No network: keep the session; the request fails as offline instead.
+    if (outcome.status === "offline") return;
     if (outcome.status !== "refreshed") {
-      await get().logout();
+      // The session expired: end it on this device only. Drafts stay so the
+      // unsynced text survives signing in again.
+      await get().clearSession();
       return;
     }
     set({ accessToken: outcome.tokens.accessToken });
   },
 
+  retryConnection: async () => {
+    const { isAuthenticated, accessToken } = get();
+    if (isAuthenticated && accessToken) return;
+    await applyRestore(await refreshSession());
+  },
+
   clearError: () => set({ error: null }),
-}));
+  };
+});
 
 // Dev-only escape hatch so QA can mock the authenticated state in
 // plain browsers (no Tauri → no `load_token` → no session restore).

@@ -18,6 +18,10 @@ pub const VAULT_KEY_REFRESH_TOKEN: &[u8] = b"refresh_token";
 /// Key for the JSON map of note drafts whose save did not reach the API.
 pub const VAULT_KEY_NOTE_DRAFTS: &[u8] = b"note_drafts";
 
+/// Key for the JSON copy of the signed-in user's profile, spaces and notes,
+/// shown at startup and while offline.
+pub const VAULT_KEY_OFFLINE_CACHE: &[u8] = b"offline_cache";
+
 /// Name of the Stronghold client that owns the token store.
 ///
 /// Only *client* stores are written to the snapshot by `Stronghold::save()`
@@ -335,6 +339,20 @@ mod tests {
         vault_save(&sh, VAULT_KEY_REFRESH_TOKEN, "second").unwrap();
         let loaded = vault_load(&sh, VAULT_KEY_REFRESH_TOKEN).unwrap();
         assert_eq!(loaded.as_deref(), Some(&b"second"[..]));
+    }
+
+    #[test]
+    fn offline_cache_is_stored_apart_from_drafts_and_the_refresh_token() {
+        let sh = fresh_stronghold();
+        vault_save(&sh, VAULT_KEY_REFRESH_TOKEN, "token").unwrap();
+        vault_save(&sh, VAULT_KEY_NOTE_DRAFTS, r#"{"n1":{}}"#).unwrap();
+        vault_save(&sh, VAULT_KEY_OFFLINE_CACHE, r#"{"userId":"u1"}"#).unwrap();
+
+        vault_delete(&sh, VAULT_KEY_OFFLINE_CACHE).unwrap();
+
+        assert_eq!(vault_load(&sh, VAULT_KEY_OFFLINE_CACHE).unwrap(), None);
+        assert!(vault_load(&sh, VAULT_KEY_NOTE_DRAFTS).unwrap().is_some());
+        assert!(vault_load(&sh, VAULT_KEY_REFRESH_TOKEN).unwrap().is_some());
     }
 
     #[test]

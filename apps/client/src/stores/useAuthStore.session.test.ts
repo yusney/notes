@@ -8,8 +8,11 @@ import { useAuthStore } from "./useAuthStore";
 
 type Vault = { stored: string | null; failSave?: boolean };
 
-function setup(vault: Vault, opts: { refreshDelay?: number; refreshOk?: boolean; profileOk?: boolean } = {}) {
-  const { refreshDelay = 20, refreshOk = true, profileOk = true } = opts;
+function setup(
+  vault: Vault,
+  opts: { refreshDelay?: number; refreshOk?: boolean; profileOk?: boolean; profileStatus?: number } = {},
+) {
+  const { refreshDelay = 20, refreshOk = true, profileOk = true, profileStatus = 500 } = opts;
   let n = 0;
   const fetchMock = vi.fn(async (url: string) => {
     if (url.endsWith("/api/auth/refresh")) {
@@ -23,7 +26,7 @@ function setup(vault: Vault, opts: { refreshDelay?: number; refreshOk?: boolean;
     if (url.endsWith("/api/user/profile")) {
       return profileOk
         ? { ok: true, status: 200, json: async () => ({ id: "1", email: "a@b.com", displayName: "A" }) }
-        : { ok: false, status: 500, json: async () => ({}) };
+        : { ok: false, status: profileStatus, json: async () => ({}) };
     }
     return { ok: true, status: 200, json: async () => ({}) };
   });
@@ -81,13 +84,21 @@ describe("useAuthStore session lifecycle", () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
 
-  it("profile failure on initialize clears the stored token", async () => {
+  it("profile rejected on initialize clears the stored token", async () => {
     const vault: Vault = { stored: "rt-1" };
-    setup(vault, { profileOk: false });
+    setup(vault, { profileOk: false, profileStatus: 401 });
     await act(async () => { await useAuthStore.getState().initialize(); });
     expect(vault.stored).toBeNull();
     expect(useAuthStore.getState().isInitialized).toBe(true);
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
+  });
+
+  it("a server error reading the profile keeps the session (it is not a rejection)", async () => {
+    const vault: Vault = { stored: "rt-1" };
+    setup(vault, { profileOk: false, profileStatus: 500 });
+    await act(async () => { await useAuthStore.getState().initialize(); });
+    expect(vault.stored).toBe("rt-2");
+    expect(useAuthStore.getState().isInitialized).toBe(true);
   });
 
   it("no stored token: initialize does not call refresh", async () => {
