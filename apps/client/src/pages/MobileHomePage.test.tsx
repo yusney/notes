@@ -118,6 +118,13 @@ describe("MobileHomePage (PR3 hotfix — shell-redesign-v1)", () => {
     expect(screen.getByTestId("home-loading")).toHaveClass("w-full");
   });
 
+  it("keeps saved notes on screen while fresh ones load", () => {
+    mockStore({ isLoading: true, notes: [NOTE], filteredNotes: () => [NOTE] });
+    renderPage();
+    expect(screen.queryByTestId("home-loading")).not.toBeInTheDocument();
+    expect(screen.getByText("Mi primera nota")).toBeInTheDocument();
+  });
+
   it("renders the NoteList (data-testid='note-list') when the store has notes (populated case)", () => {
     mockStore({
       notes: [NOTE],

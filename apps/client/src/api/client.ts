@@ -1,3 +1,5 @@
+import { useConnectivityStore } from "../stores/useConnectivityStore";
+
 export class ApiClientError extends Error {
   constructor(
     message: string,
@@ -7,6 +9,46 @@ export class ApiClientError extends Error {
   ) {
     super(message);
     this.name = "ApiClientError";
+  }
+}
+
+/**
+ * The request got no answer: no network, the server is unreachable, or it took
+ * longer than REQUEST_TIMEOUT_MS. Unlike ApiClientError, the server never said
+ * anything, so it must not be read as a rejection (e.g. of the session).
+ */
+export class NetworkError extends Error {
+  constructor(message = "No connection") {
+    super(message);
+    this.name = "NetworkError";
+  }
+}
+
+/** Time limit for one API request; without it a half-dead connection hangs forever. */
+export const REQUEST_TIMEOUT_MS = 10_000;
+
+/**
+ * fetch with a time limit. Rejects with NetworkError when there is no answer;
+ * records whether the API was reachable for the "Sin conexión" notice.
+ */
+export async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = REQUEST_TIMEOUT_MS,
+  /** False for requests that do not reach the API (they say nothing about it). */
+  trackConnectivity = true,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    if (trackConnectivity) useConnectivityStore.getState().setOffline(false);
+    return response;
+  } catch (err) {
+    if (trackConnectivity) useConnectivityStore.getState().setOffline(true);
+    throw new NetworkError(err instanceof Error ? err.message : undefined);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -50,7 +92,7 @@ async function request<T>(
   // Resolve the base URL at request time (not at construction time) so that
   // `loadRuntimeConfig()` overrides flow through to every call.
   const url = `${clientOptions.getBaseUrl()}${path}`;
-  const response = await fetch(url, { ...options, headers });
+  const response = await fetchWithTimeout(url, { ...options, headers });
 
   if (!response.ok) {
     if (response.status === 401 && !isRetry && clientOptions.onUnauthorized) {
@@ -110,10 +152,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       const headers: Record<string, string> = {};
       if (token) headers["Authorization"] = `Bearer ${token}`;
 
-      const response = await fetch(`${options.getBaseUrl()}${path}`, {
-        method: "GET",
-        headers,
-      });
+      // An export can be large: a longer limit than ordinary requests.
+      const response = await fetchWithTimeout(`${options.getBaseUrl()}${path}`, { method: "GET", headers }, 120_000);
 
       if (!response.ok) {
         if (response.status === 401 && options.onUnauthorized) {
@@ -139,7 +179,8 @@ let _runtimeApiUrl: string | null = null;
 
 export async function loadRuntimeConfig(): Promise<void> {
   try {
-    const res = await fetch("/config.json", { cache: "no-store" });
+    // Bundled with the app: it answers at once or not at all.
+    const res = await fetchWithTimeout("/config.json", { cache: "no-store" }, 3_000, false);
     if (res.ok) {
       const cfg = await res.json();
       if (cfg.apiBaseUrl) {

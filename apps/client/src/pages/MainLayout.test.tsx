@@ -69,7 +69,7 @@ vi.mock("../stores/useNoteStore", () => {
 });
 
 vi.mock("../stores/useAuthStore", () => ({
-  useAuthStore: vi.fn(),
+  useAuthStore: Object.assign(vi.fn(), { getState: () => ({ user: { id: "1", name: "Test" } }) }),
 }));
 
 vi.mock("../stores/useTagStore", () => {

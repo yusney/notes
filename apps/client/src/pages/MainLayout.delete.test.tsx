@@ -55,7 +55,9 @@ vi.mock("../stores/useNoteStore", () => {
   return { useNoteStore: hook };
 });
 
-vi.mock("../stores/useAuthStore", () => ({ useAuthStore: vi.fn() }));
+vi.mock("../stores/useAuthStore", () => ({
+  useAuthStore: Object.assign(vi.fn(), { getState: () => ({ user: { id: "1", name: "Test" } }) }),
+}));
 
 vi.mock("../stores/useTagStore", () => {
   const state = { tags: [], fetchTags: vi.fn() };

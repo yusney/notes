@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import type { Note, Tab } from "../types";
-import { apiClient, ApiClientError } from "../api/client";
+import { apiClient, ApiClientError, NetworkError } from "../api/client";
 import { deleteDraft, loadDraft, loadDrafts, saveDraft } from "../lib/noteDrafts";
+import type { OfflineCache } from "../lib/offlineCache";
 
 const SORT_BY = {
   Creation: "creation",
@@ -169,6 +170,18 @@ interface NoteStore {
   activeNoteId: string | null;
   /** Unresolved edit conflicts by note id (see NoteConflictError). */
   conflicts: Record<string, NoteConflict>;
+  /**
+   * Offline copy: every note seen (with its content once opened) and, per
+   * list ("all" or a space id), the ids last loaded in it. Kept up to date
+   * from what the API returns, saved by OfflineCacheSync, and used when the
+   * API cannot be reached.
+   */
+  offlineNotes: Record<string, Note>;
+  offlineLists: Record<string, string[]>;
+  /** The list the shown notes belong to, when it is a plain (unfiltered) list. */
+  listKey: string | null;
+  /** User whose offline copy is loaded; nothing is saved until it is set. */
+  offlineOwner: string | null;
   searchQuery: string;
   selectedTagIds: string[];
   sortBy: SortBy;
@@ -190,6 +203,9 @@ interface NoteStore {
   updateTab: (id: string, name: string) => Promise<void>;
   deleteTab: (id: string) => Promise<void>;
   setActiveTab: (tabId: string | null) => void;
+
+  /** Shows the saved copy (with pending drafts on top) while fresh data loads. */
+  hydrateOffline: (cache: OfflineCache) => Promise<void>;
 
   // Note actions
   fetchNotes: (tabId?: string) => Promise<void>;
@@ -295,6 +311,47 @@ async function createCopy(
   return note;
 }
 
+/** The offline copy without one note (deleted). */
+function forgetOffline(s: Pick<NoteStore, "offlineNotes" | "offlineLists">, id: string) {
+  const { [id]: _forgotten, ...offlineNotes } = s.offlineNotes;
+  const offlineLists = Object.fromEntries(
+    Object.entries(s.offlineLists).map(([key, ids]) => [key, ids.filter((listed) => listed !== id)]),
+  );
+  return { offlineNotes, offlineLists };
+}
+
+/**
+ * The list to show when the API cannot be reached: the space's last loaded
+ * list from the offline copy or, if it was never loaded, its saved notes.
+ */
+function offlineList(s: NoteStore, tabId: string | undefined): Partial<NoteStore> {
+  const pool: Record<string, Note> = { ...s.offlineNotes };
+  for (const n of s.notes) pool[n.id] ??= n;
+  const key = tabId ?? "all";
+  const ids = (s.offlineLists[key] ?? Object.values(pool).filter((n) => !tabId || n.tabId === tabId).map((n) => n.id))
+    .filter((id) => id in pool);
+  return {
+    notes: Object.values(pool),
+    visibleNoteIds: ids,
+    listKey: null,
+    isLoading: false,
+    error: null,
+    page: 1,
+    totalCount: ids.length,
+    totalPages: 1,
+  };
+}
+
+/**
+ * Merges a note as shown into its offline copy. A note without content (list
+ * items have none) keeps the saved content together with the version that
+ * content belongs to.
+ */
+function mergeOfflineNote(saved: Note | undefined, shown: Note): Note {
+  if (shown.content || !saved?.content) return shown;
+  return { ...shown, content: saved.content, version: saved.version };
+}
+
 function adjustTabCount(tabs: Tab[], tabId: string | undefined, delta: number): Tab[] {
   if (!tabId) return tabs;
   return tabs.map((t) =>
@@ -309,6 +366,10 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
   activeTabId: null,
   activeNoteId: null,
   conflicts: {},
+  offlineNotes: {},
+  offlineLists: {},
+  listKey: null,
+  offlineOwner: null,
   searchQuery: "",
   selectedTagIds: [],
   sortBy: "creation",
@@ -322,13 +383,34 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
   totalPages: 1,
   lastMove: null,
 
+  hydrateOffline: async (cache) => {
+    const drafts = await loadDrafts().catch(() => ({}) as Awaited<ReturnType<typeof loadDrafts>>);
+    const offlineNotes: Record<string, Note> = {};
+    for (const [id, cached] of Object.entries(cache.notes)) {
+      const draft = drafts[id];
+      // A pending draft is newer than the copy: show what was typed.
+      offlineNotes[id] = draft ? { ...cached, title: draft.title, content: draft.content } : cached;
+    }
+    set({
+      tabs: cache.tabs,
+      offlineNotes,
+      offlineLists: cache.lists,
+      notes: Object.values(offlineNotes),
+      visibleNoteIds: (cache.lists.all ?? []).filter((id) => id in offlineNotes),
+      listKey: null,
+      offlineOwner: cache.userId,
+    });
+  },
+
   fetchTabs: async () => {
     set({ isLoading: true, error: null });
     try {
       const tabs = await apiClient.get<Tab[]>("/api/tabs");
       set({ tabs, isLoading: false });
     } catch (err) {
-      set({ isLoading: false, error: "Error al cargar tabs" });
+      // Without network the saved spaces stay on screen.
+      if (err instanceof NetworkError) set({ isLoading: false });
+      else set({ isLoading: false, error: "Error al cargar tabs" });
     }
   },
 
@@ -368,7 +450,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     // tap from the drawer doesn't churn pagination state. See
     // REQ-TAB-04 "Tapping the active tab is idempotent".
     if (get().activeTabId === tabId) return;
-    set({ activeTabId: tabId, activeNoteId: null, page: 1, visibleNoteIds: [] });
+    set({ activeTabId: tabId, activeNoteId: null, page: 1, visibleNoteIds: [], listKey: null });
     // Re-fetch notes for the newly selected tab. Without this the
     // accumulated `notes` array still holds the previous tab's rows
     // and `filteredNotes()` returns stale data (or empty results if
@@ -450,8 +532,16 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         totalCount: paged.totalCount,
         totalPages,
         isLoading: false,
+        // Only a plain list (no search, tags or favorites filter) is
+        // remembered as the list of its space for offline use.
+        listKey: !searchQuery.trim() && selectedTagIds.length === 0 && !isFavoriteOnly ? (tabId ?? "all") : null,
       });
-    } catch {
+    } catch (err) {
+      if (mySeq !== fetchSeq) return;
+      if (err instanceof NetworkError) {
+        set(offlineList(get(), tabId));
+        return;
+      }
       set({ isLoading: false, error: "Error al cargar notas" });
     }
   },
@@ -478,7 +568,15 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
   },
 
   fetchNote: async (id) => {
-    const note = await apiClient.get<ApiNoteDto>(`/api/notes/${id}`).then(normalizeNote);
+    let note: Note;
+    try {
+      note = await apiClient.get<ApiNoteDto>(`/api/notes/${id}`).then((dto) => normalizeNote(dto));
+    } catch (err) {
+      // Without network a note opened before still opens from the copy.
+      const saved = get().notes.find((n) => n.id === id && n.content) ?? get().offlineNotes[id];
+      if (!(err instanceof NetworkError) || !saved?.content) throw err;
+      note = saved;
+    }
     set((s) => ({
       notes: s.notes.some((existing) => existing.id === id)
         ? s.notes.map((existing) => (existing.id === id ? { ...existing, ...note } : existing))
@@ -525,6 +623,14 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         // syncDrafts retries later. Best effort: a vault failure must not
         // hide the original save error.
         await saveDraft(id, { ...payload, baseVersion }).catch(() => undefined);
+        // Until it reaches the API, the note shows the unsaved text, here
+        // and in the offline copy.
+        set((s) => ({
+          notes: s.notes.map((n) => (n.id === id ? { ...n, title: payload.title, content: payload.content } : n)),
+          offlineNotes: s.offlineNotes[id]
+            ? { ...s.offlineNotes, [id]: { ...s.offlineNotes[id], title: payload.title, content: payload.content } }
+            : s.offlineNotes,
+        }));
         throw err;
       }
       await deleteDraft(id).catch(() => undefined);
@@ -595,6 +701,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
   deleteNote: async (id) => {
     await apiClient.delete(`/api/notes/${id}`);
     set((s) => ({
+      ...forgetOffline(s, id),
       tabs: adjustTabCount(s.tabs, s.notes.find((n) => n.id === id)?.tabId, -1),
       notes: s.notes.filter((n) => n.id !== id),
       visibleNoteIds: s.visibleNoteIds.filter((visibleId) => visibleId !== id),
@@ -743,7 +850,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
 
   setActiveNote: (noteId) => set({ activeNoteId: noteId }),
 
-  setSearchQuery: (query) => set({ searchQuery: query, page: 1, visibleNoteIds: [] }),
+  setSearchQuery: (query) => set({ searchQuery: query, page: 1, visibleNoteIds: [], listKey: null }),
 
   notesForActiveTab: () => {
     const { notes, activeTabId } = get();
@@ -761,7 +868,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     return activeTabNotes.filter((note) => visibleIdSet.has(note.id));
   },
 
-  setSelectedTagIds: (ids) => set({ selectedTagIds: ids, page: 1, visibleNoteIds: [] }),
+  setSelectedTagIds: (ids) => set({ selectedTagIds: ids, page: 1, visibleNoteIds: [], listKey: null }),
 
   toggleTagFilter: (id) =>
     set((s) => ({
@@ -770,13 +877,14 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         : [...s.selectedTagIds, id],
       page: 1,
       visibleNoteIds: [],
+      listKey: null,
     })),
 
-  clearTagFilters: () => set({ selectedTagIds: [], page: 1, visibleNoteIds: [] }),
+  clearTagFilters: () => set({ selectedTagIds: [], page: 1, visibleNoteIds: [], listKey: null }),
 
-  setSortBy: (sortBy) => set({ sortBy, page: 1, visibleNoteIds: [] }),
-  setSortOrder: (sortOrder) => set({ sortOrder, page: 1, visibleNoteIds: [] }),
-  setFavoriteFilter: (isFavoriteOnly) => set({ isFavoriteOnly, page: 1, visibleNoteIds: [] }),
+  setSortBy: (sortBy) => set({ sortBy, page: 1, visibleNoteIds: [], listKey: null }),
+  setSortOrder: (sortOrder) => set({ sortOrder, page: 1, visibleNoteIds: [], listKey: null }),
+  setFavoriteFilter: (isFavoriteOnly) => set({ isFavoriteOnly, page: 1, visibleNoteIds: [], listKey: null }),
 
   setPage: async (page) => {
     const { totalPages, page: currentPage, activeTabId } = get();
@@ -795,8 +903,28 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     await get().setPage(get().page - 1);
   },
 
-  resetPage: () => set({ page: 1, visibleNoteIds: [] }),
+  resetPage: () => set({ page: 1, visibleNoteIds: [], listKey: null }),
 }));
+
+// Keep the offline copy in step with what is shown: every note loaded (and its
+// content once opened) and, for a plain list, which notes it holds.
+useNoteStore.subscribe((state, prev) => {
+  if (state.notes === prev.notes && state.visibleNoteIds === prev.visibleNoteIds && state.listKey === prev.listKey) return;
+  let offlineNotes = state.offlineNotes;
+  for (const n of state.notes) {
+    const merged = mergeOfflineNote(offlineNotes[n.id], n);
+    if (merged !== offlineNotes[n.id]) {
+      if (offlineNotes === state.offlineNotes) offlineNotes = { ...offlineNotes };
+      offlineNotes[n.id] = merged;
+    }
+  }
+  const offlineLists = state.listKey
+    ? { ...state.offlineLists, [state.listKey]: state.visibleNoteIds }
+    : state.offlineLists;
+  if (offlineNotes !== state.offlineNotes || offlineLists !== state.offlineLists) {
+    useNoteStore.setState({ offlineNotes, offlineLists });
+  }
+});
 
 if (typeof window !== "undefined" && (import.meta as any).env?.DEV) {
   (window as unknown as { __noteStore?: typeof useNoteStore }).__noteStore = useNoteStore;

@@ -95,6 +95,28 @@ fn delete_note_drafts(app: tauri::AppHandle) -> Result<(), String> {
     vault::vault_delete(sh, vault::VAULT_KEY_NOTE_DRAFTS)
 }
 
+/// Saves the offline copy (profile, spaces, notes) in the encrypted vault.
+#[tauri::command]
+fn save_offline_cache(app: tauri::AppHandle, cache: String) -> Result<(), String> {
+    let sh = get_stronghold(&app)?;
+    vault::vault_save(sh, vault::VAULT_KEY_OFFLINE_CACHE, &cache)
+}
+
+/// Loads the offline copy, or `None` when there is none.
+#[tauri::command]
+fn load_offline_cache(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let sh = get_stronghold(&app)?;
+    vault::vault_load(sh, vault::VAULT_KEY_OFFLINE_CACHE)
+        .map(|opt| opt.and_then(|b| String::from_utf8(b).ok()))
+}
+
+/// Deletes the offline copy (logout, account deletion). Idempotent.
+#[tauri::command]
+fn delete_offline_cache(app: tauri::AppHandle) -> Result<(), String> {
+    let sh = get_stronghold(&app)?;
+    vault::vault_delete(sh, vault::VAULT_KEY_OFFLINE_CACHE)
+}
+
 /// Called by the frontend when the user chooses "Minimize to tray".
 /// Hides the window so the process keeps running in the system tray.
 #[tauri::command]
@@ -140,6 +162,9 @@ pub fn run() {
             save_note_drafts,
             load_note_drafts,
             delete_note_drafts,
+            save_offline_cache,
+            load_offline_cache,
+            delete_offline_cache,
             hide_to_tray,
             exit_app,
             oauth_loopback::start_oauth_loopback

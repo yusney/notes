@@ -100,7 +100,9 @@ export function MobileHomePage() {
 
   // Loading state: brief inline message (the same copy as the
   // wide-viewport list panel).
-  if (isLoading) {
+  // Only while there is nothing to show: notes from the offline copy stay
+  // on screen while fresh ones load.
+  if (isLoading && notes.length === 0) {
     return (
       <div
         data-testid="home-loading"
