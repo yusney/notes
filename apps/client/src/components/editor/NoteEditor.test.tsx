@@ -782,4 +782,40 @@ describe("NoteEditor", () => {
       expect(setContentSpy).not.toHaveBeenCalled();
     });
   });
+
+  describe("edit conflict", () => {
+    it("shows the conflict banner on both variants, and hides the save status and the save button", () => {
+      const { rerender } = render(<NoteEditor note={mockNote} onSave={vi.fn()} conflict onResolveConflict={vi.fn()} />);
+      expect(screen.getByRole("alert")).toHaveTextContent("Esta nota cambió en otro dispositivo");
+      expect(screen.queryByRole("button", { name: /guardar nota/i })).not.toBeInTheDocument();
+
+      rerender(<NoteEditor note={mockNote} onSave={vi.fn()} variant="mobile" conflict onResolveConflict={vi.fn()} />);
+      expect(screen.getByRole("alert")).toHaveTextContent("Esta nota cambió en otro dispositivo");
+    });
+
+    it("shows no banner without a conflict", () => {
+      render(<NoteEditor note={mockNote} onSave={vi.fn()} onResolveConflict={vi.fn()} />);
+      expect(screen.queryByTestId("note-conflict-banner")).not.toBeInTheDocument();
+    });
+
+    it("records the latest edit before resolving, so the chosen copy has it", async () => {
+      vi.useRealTimers();
+      const calls: string[] = [];
+      const onSave = vi.fn(async () => {
+        calls.push("save");
+        throw new Error("conflict");
+      });
+      const onResolveConflict = vi.fn(async () => {
+        calls.push("resolve");
+      });
+      render(<NoteEditor note={mockNote} onSave={onSave} conflict onResolveConflict={onResolveConflict} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Quedarme con la mía" }));
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ title: "Test Note" }));
+      expect(onResolveConflict).toHaveBeenCalledWith("mine");
+      expect(calls).toEqual(["save", "resolve"]);
+    });
+  });
 });

@@ -357,6 +357,31 @@ describe("MobileNotePage — viewer→editor flow (REQ-EDIT-01..08)", () => {
     });
   });
 
+  it("in the editor, an open conflict shows the banner and resolves through the store", async () => {
+    const user = userEvent.setup();
+    const resolveConflict = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(useNoteStore).mockReturnValue({
+      notes: [SAMPLE_NOTE],
+      fetchNote: vi.fn().mockResolvedValue(SAMPLE_NOTE),
+      updateNote: vi.fn().mockResolvedValue(undefined),
+      conflicts: { [SAMPLE_NOTE.id]: { mine: { title: "", content: "", tagNames: [] }, theirs: SAMPLE_NOTE } },
+      resolveConflict,
+    } as never);
+
+    render(
+      <MemoryRouter initialEntries={["/notes/abc-123"]}>
+        <Routes>
+          <Route path="/notes/:id" element={<MobileNotePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await user.click(await screen.findByRole("button", { name: /editar/i }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Esta nota cambió en otro dispositivo");
+    await user.click(screen.getByRole("button", { name: "Usar la otra" }));
+    await waitFor(() => expect(resolveConflict).toHaveBeenCalledWith(SAMPLE_NOTE.id, "theirs"));
+  });
+
   it("does NOT mount NoteEditor by default — only after Editar is tapped", () => {
     vi.mocked(useNoteStore).mockReturnValue({
       notes: [SAMPLE_NOTE],

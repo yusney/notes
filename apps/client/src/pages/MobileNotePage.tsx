@@ -48,7 +48,7 @@ const NoteViewer = lazy(() =>
  */
 export function MobileNotePage() {
   const { id } = useParams<{ id: string }>();
-  const { notes, fetchNote, updateNote } = useNoteStore();
+  const { notes, fetchNote, updateNote, conflicts, resolveConflict } = useNoteStore();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   // Default surface is the read-only viewer (Compartir + Editar),
@@ -150,6 +150,8 @@ export function MobileNotePage() {
         await updateNote(id, data);
         setIsEditing(false);
       }}
+      conflict={Boolean(conflicts?.[note.id])}
+      onResolveConflict={(keep) => resolveConflict(note.id, keep)}
     />
   );
 }
