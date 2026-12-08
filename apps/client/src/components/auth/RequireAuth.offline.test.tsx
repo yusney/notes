@@ -17,10 +17,10 @@ function renderGate() {
   );
 }
 
-let retryConnection: ReturnType<typeof vi.fn>;
+let retryConnection: ReturnType<typeof vi.fn<() => Promise<void>>>;
 
 beforeEach(() => {
-  retryConnection = vi.fn().mockResolvedValue(undefined);
+  retryConnection = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   useAuthStore.setState({ isAuthenticated: false, isInitialized: true, user: null, accessToken: null, retryConnection });
   useConnectivityStore.setState({ isOffline: true });
 });
