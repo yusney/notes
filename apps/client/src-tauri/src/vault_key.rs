@@ -157,18 +157,18 @@ fn key_entry(account: &str) -> Result<keyring_core::Entry, String> {
 
 impl SecretStore for OsSecretStore {
     fn load(&self) -> Result<Option<Vec<u8>>, String> {
-        without_panic("read vault key", || match key_entry(self.account)?.get_secret() {
+        without_panic("read secure store key", || match key_entry(self.account)?.get_secret() {
             Ok(secret) => Ok(Some(secret)),
             Err(keyring_core::Error::NoEntry) => Ok(None),
-            Err(e) => Err(format!("read vault key: {e}")),
+            Err(e) => Err(format!("read {}: {e}", self.account)),
         })
     }
 
     fn save(&self, secret: &[u8]) -> Result<(), String> {
-        without_panic("store vault key", || {
+        without_panic("store secure store key", || {
             key_entry(self.account)?
                 .set_secret(secret)
-                .map_err(|e| format!("store vault key: {e}"))
+                .map_err(|e| format!("store {}: {e}", self.account))
         })
     }
 }
