@@ -8,17 +8,33 @@ import { invoke } from "@tauri-apps/api/core";
  * vault entry. Drafts are written only when a save fails and removed once a
  * save succeeds, so normal typing never rewrites the vault.
  *
+ * A note created without network is kept the same way, marked with
+ * `pendingCreate`: it does not exist on the server yet.
+ *
  * Outside Tauri (plain browser dev) the vault commands are unavailable:
  * reads return no drafts and writes reject.
  */
+export interface PendingCreate {
+  tabId: string;
+  createdAt: string;
+}
+
 export interface NoteDraft {
   title: string;
   content: string;
   tagNames: string[];
   /** Version of the note the draft was edited from. Missing in drafts from older app versions. */
   baseVersion?: number;
+  /** Set while the note was created on this device and not uploaded yet. */
+  pendingCreate?: PendingCreate;
   savedAt: string;
 }
+
+/**
+ * What a caller saves. `pendingCreate` left out keeps the stored one (an
+ * edit of a note not uploaded yet stays pending); `null` removes it.
+ */
+export type DraftInput = Omit<NoteDraft, "savedAt" | "pendingCreate"> & { pendingCreate?: PendingCreate | null };
 
 export type NoteDrafts = Record<string, NoteDraft>;
 
@@ -47,10 +63,12 @@ async function writeDrafts(drafts: NoteDrafts): Promise<void> {
   await invoke("save_note_drafts", { drafts: JSON.stringify(drafts) });
 }
 
-export function saveDraft(noteId: string, draft: Omit<NoteDraft, "savedAt">): Promise<void> {
+export function saveDraft(noteId: string, draft: DraftInput): Promise<void> {
   return enqueue(async () => {
     const drafts = await readDrafts();
-    drafts[noteId] = { ...draft, savedAt: new Date().toISOString() };
+    const { pendingCreate, ...rest } = draft;
+    const pending = pendingCreate === undefined ? drafts[noteId]?.pendingCreate : (pendingCreate ?? undefined);
+    drafts[noteId] = { ...rest, ...(pending ? { pendingCreate: pending } : {}), savedAt: new Date().toISOString() };
     await writeDrafts(drafts);
   });
 }

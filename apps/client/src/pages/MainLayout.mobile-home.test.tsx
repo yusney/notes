@@ -58,6 +58,7 @@ const { defaultNoteStoreMockState } = vi.hoisted(() => ({
     activeNoteId: null,
     fetchTabs: vi.fn().mockResolvedValue(undefined),
     syncDrafts: vi.fn().mockResolvedValue(0),
+    restorePending: vi.fn().mockResolvedValue(undefined),
     fetchNotes: vi.fn().mockResolvedValue(undefined),
     createTab: vi.fn().mockResolvedValue({
       id: "tab-new",
@@ -224,6 +225,7 @@ describe("MainLayout mobile home integration (PR3 hotfix — shell-redesign-v1)"
       activeNoteId: null,
       fetchTabs: vi.fn().mockResolvedValue(undefined),
       syncDrafts: vi.fn().mockResolvedValue(0),
+    restorePending: vi.fn().mockResolvedValue(undefined),
       fetchNotes: vi.fn().mockResolvedValue(undefined),
       createTab: vi.fn().mockResolvedValue({
         id: "tab-new",

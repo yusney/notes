@@ -122,6 +122,7 @@ export function MainLayout() {
         offlineLists: {},
         listKey: null,
         offlineOwner: null,
+        unsyncedNotes: {},
       });
       useTagStore.setState({ tags: [] });
       // Show this user's saved copy at once; the requests below replace it
@@ -136,6 +137,8 @@ export function MainLayout() {
           await clearOfflineCache().catch(() => undefined);
           useNoteStore.setState({ offlineOwner: userId });
         }
+        // Notes created without network that were not uploaded yet.
+        await useNoteStore.getState().restorePending();
       }
       await usePreferencesStore.getState().fetchPreferences();
       const prefs = usePreferencesStore.getState();
