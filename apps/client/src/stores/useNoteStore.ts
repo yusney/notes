@@ -133,6 +133,10 @@ export interface NoteConflict {
   mine: NoteEdit;
   /** The note as stored on the server. */
   theirs: Note;
+  /** Version "mine" was edited from (kept with its local draft). */
+  base?: number;
+  /** The copy of the losing version was already created (a retry must not make another). */
+  copied?: boolean;
 }
 
 /**
@@ -198,7 +202,7 @@ interface NoteStore {
    * "<title> (otra versión)"; "theirs" loads the other version and keeps this
    * device's edit as a copy titled "<title> (mi versión)".
    */
-  resolveConflict: (id: string, keep: "mine" | "theirs") => Promise<void>;
+  resolveConflict: (id: string, keep: "mine" | "theirs") => Promise<Note | undefined>;
   /**
    * Pushes notes whose save failed earlier (kept as encrypted local drafts)
    * to the API. Runs at app start and when the connection comes back. A
@@ -272,7 +276,15 @@ async function createCopy(
   data: { tabId: string; title: string; content: string; tagNames: string[] },
 ): Promise<Note> {
   const { id } = await apiClient.post<EntityCreatedResponse>("/api/notes", { ...data, language: "markdown" });
-  const note = await apiClient.get<ApiNoteDto>(`/api/notes/${id}`).then((dto) => normalizeNote(dto));
+  // The copy exists once the POST succeeded: a failed reload must not make
+  // the caller retry and create it twice, so fall back to what was sent.
+  const note = await apiClient
+    .get<ApiNoteDto>(`/api/notes/${id}`)
+    .then((dto) => normalizeNote(dto))
+    .catch((): Note => ({
+      id, tabId: data.tabId, title: data.title, content: data.content,
+      createdAt: new Date().toISOString(), updatedAt: null, tags: [], version: 1,
+    }));
   set((s) => ({
     notes: [...s.notes.filter((n) => n.id !== note.id), note],
     visibleNoteIds: [note.id, ...s.visibleNoteIds.filter((existingId) => existingId !== note.id)],
@@ -492,6 +504,9 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         // Saving now would overwrite the other version: keep the latest
         // edit with the conflict until the user resolves it.
         set((s) => ({ conflicts: { ...s.conflicts, [id]: { ...open, mine: payload } } }));
+        // On the device too: closing the app now must not lose the edit. With
+        // its outdated base version, syncDrafts turns it into a copy later.
+        await saveDraft(id, { ...payload, baseVersion: open.base }).catch(() => undefined);
         throw new NoteConflictError(id);
       }
       // Read at run time: an earlier queued save may have moved it.
@@ -502,7 +517,8 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
       } catch (err) {
         const theirs = conflictCurrent(err);
         if (theirs) {
-          set((s) => ({ conflicts: { ...s.conflicts, [id]: { mine: payload, theirs } } }));
+          set((s) => ({ conflicts: { ...s.conflicts, [id]: { mine: payload, theirs, base: baseVersion } } }));
+          await saveDraft(id, { ...payload, baseVersion }).catch(() => undefined);
           throw new NoteConflictError(id);
         }
         // Keep the text on the device so closing the app does not lose it;
@@ -523,49 +539,58 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     const updated = await apiClient.get<ApiNoteDto>(`/api/notes/${id}`).then((dto) => normalizeNote(dto));
     // A later save of this device, or another device, may have moved the
     // note meanwhile: only take the copy that matches this save.
-    if (savedVersion !== undefined && updated.version !== savedVersion) return;
+    const held = get().notes.find((n) => n.id === id)?.version;
+    if (savedVersion !== undefined && (updated.version !== savedVersion || held !== savedVersion)) return;
     set((s) => ({ notes: s.notes.map((n) => (n.id === id ? { ...n, ...updated } : n)) }));
   },
 
-  resolveConflict: async (id, keep) => {
-    await runForNote(id, async () => {
+  resolveConflict: async (id, keep) =>
+    runForNote(id, async () => {
       const conflict = get().conflicts[id];
-      if (!conflict) return;
+      if (!conflict) return get().notes.find((n) => n.id === id);
       const { mine, theirs } = conflict;
-      if (keep === "theirs") {
-        await createCopy(set, { tabId: theirs.tabId, title: `${mine.title} (mi versión)`, content: mine.content, tagNames: mine.tagNames });
+      const close = (note: Partial<Note>) => {
         set((s) => {
           const { [id]: _resolved, ...conflicts } = s.conflicts;
-          return { conflicts, notes: s.notes.map((n) => (n.id === id ? { ...n, ...theirs } : n)) };
+          return { conflicts, notes: s.notes.map((n) => (n.id === id ? { ...n, ...note } : n)) };
         });
-        return;
+        return deleteDraft(id).catch(() => undefined);
+      };
+      const markCopied = () =>
+        set((s) => ({ conflicts: { ...s.conflicts, [id]: { ...s.conflicts[id], copied: true } } }));
+
+      if (keep === "theirs") {
+        if (!conflict.copied) {
+          await createCopy(set, { tabId: theirs.tabId, title: `${mine.title} (mi versión)`, content: mine.content, tagNames: mine.tagNames });
+          markCopied();
+        }
+        await close(theirs);
+        return get().notes.find((n) => n.id === id);
       }
       // Copy the other version first: once mine is saved over it, the copy
       // is the only place it remains.
-      await createCopy(set, {
-        tabId: theirs.tabId,
-        title: `${theirs.title} (otra versión)`,
-        content: theirs.content,
-        tagNames: theirs.tags.map((t) => t.name),
-      });
+      if (!conflict.copied) {
+        await createCopy(set, {
+          tabId: theirs.tabId,
+          title: `${theirs.title} (otra versión)`,
+          content: theirs.content,
+          tagNames: theirs.tags.map((t) => t.name),
+        });
+        markCopied();
+      }
       let response: { version?: number } | null;
       try {
         response = await apiClient.put<{ version?: number } | null>(`/api/notes/${id}`, { ...mine, baseVersion: theirs.version });
       } catch (err) {
         const newer = conflictCurrent(err);
-        // Changed again meanwhile: the conflict stays open with the newer version.
-        if (newer) set((s) => ({ conflicts: { ...s.conflicts, [id]: { mine, theirs: newer } } }));
+        // Changed again meanwhile: the conflict stays open with the newer
+        // version, which has no copy yet.
+        if (newer) set((s) => ({ conflicts: { ...s.conflicts, [id]: { ...s.conflicts[id], theirs: newer, copied: false } } }));
         throw err;
       }
-      set((s) => {
-        const { [id]: _resolved, ...conflicts } = s.conflicts;
-        return {
-          conflicts,
-          notes: s.notes.map((n) => (n.id === id ? { ...n, ...theirs, ...mine, tags: n.tags, version: response?.version } : n)),
-        };
-      });
-    });
-  },
+      await close({ ...theirs, ...mine, tags: get().notes.find((n) => n.id === id)?.tags ?? theirs.tags, version: response?.version });
+      return get().notes.find((n) => n.id === id);
+    }),
 
   deleteNote: async (id) => {
     await apiClient.delete(`/api/notes/${id}`);
@@ -628,8 +653,11 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
             // may have replaced or removed the draft.
             const draft = await loadDraft(id);
             if (!draft) return false;
+            // The editor is showing this conflict: the user decides there.
+            if (get().conflicts[id]) return false;
+            let response: { version?: number } | null;
             try {
-              await apiClient.put<null>(`/api/notes/${id}`, {
+              response = await apiClient.put<{ version?: number } | null>(`/api/notes/${id}`, {
                 title: draft.title,
                 content: draft.content,
                 tagNames: draft.tagNames,
@@ -660,6 +688,15 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
               return false;
             }
             await deleteDraft(id).catch(() => undefined);
+            // The server now holds the draft: the next save builds on it.
+            const version = response?.version;
+            if (version !== undefined) {
+              set((s) => ({
+                notes: s.notes.map((n) =>
+                  n.id === id ? { ...n, title: draft.title, content: draft.content, version } : n,
+                ),
+              }));
+            }
             return true;
           }).catch(() => false);
           if (reached) pushed += 1;

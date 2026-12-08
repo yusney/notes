@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 
 namespace Notes.Api.Middleware;
 
@@ -25,6 +26,9 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, IHostEnvir
         {
             ArgumentException => (StatusCodes.Status400BadRequest, exception.Message),
             UnauthorizedAccessException => (StatusCodes.Status401Unauthorized, exception.Message),
+            // A row changed between read and write (e.g. a favorite toggle racing
+            // a content save of the same note): nothing was saved; retryable.
+            DbUpdateConcurrencyException => (StatusCodes.Status409Conflict, "The note changed meanwhile. Try again."),
             _ => (StatusCodes.Status500InternalServerError,
                 isProduction ? "An unexpected error occurred." : exception.ToString())
         };

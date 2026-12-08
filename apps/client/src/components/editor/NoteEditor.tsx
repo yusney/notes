@@ -209,7 +209,8 @@ interface NoteEditorProps {
    * `onResolveConflict` runs.
    */
   conflict?: boolean;
-  onResolveConflict?: (keep: "mine" | "theirs") => Promise<void>;
+  /** Resolves the conflict and returns the note now held in the store. */
+  onResolveConflict?: (keep: "mine" | "theirs") => Promise<Note | undefined | void>;
 }
 
 const EMPTY_TAGS: Tag[] = [];
@@ -459,7 +460,14 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
     // Hand the latest edit to the store first (it is recorded, not saved,
     // while the conflict is open) so the version kept or copied is current.
     await onSave({ title, content: getCurrentContent(), tagNames }).catch(() => undefined);
-    await onResolveConflict?.(keep);
+    const kept = await onResolveConflict?.(keep);
+    if (keep === "theirs" && kept) {
+      // Load the other version explicitly: the content-based resync below
+      // misses a version that differs only in its title or tags.
+      lastSyncedContentRef.current = kept.content;
+      dispatch({ type: "sync-note", note: kept });
+      editor?.commands.setContent(kept.content, { emitUpdate: false });
+    }
   }
 
   async function handleManualSave() {

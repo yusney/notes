@@ -98,4 +98,22 @@ public class ExceptionHandlingMiddlewareTests
         doc.RootElement.TryGetProperty("errors", out var errors).Should().BeTrue();
         errors.GetArrayLength().Should().BeGreaterThan(0);
     }
+
+    [Fact]
+    public async Task InvokeAsync_ConcurrencyConflict_Returns409SoTheClientCanRetry()
+    {
+        // e.g. a favorite toggle racing a content save of the same note.
+        var context = new DefaultHttpContext();
+        context.Response.Body = new System.IO.MemoryStream();
+
+        RequestDelegate next = _ => throw new Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException("row changed");
+        var sut = new ExceptionHandlingMiddleware(next, DevEnv());
+
+        await sut.InvokeAsync(context);
+
+        context.Response.StatusCode.Should().Be(409);
+        context.Response.Body.Position = 0;
+        var body = await JsonSerializer.DeserializeAsync<JsonElement>(context.Response.Body);
+        body.GetProperty("errors")[0].GetString().Should().Be("The note changed meanwhile. Try again.");
+    }
 }

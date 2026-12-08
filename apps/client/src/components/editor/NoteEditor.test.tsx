@@ -798,6 +798,26 @@ describe("NoteEditor", () => {
       expect(screen.queryByTestId("note-conflict-banner")).not.toBeInTheDocument();
     });
 
+    it("'Usar la otra' loads the other version even when only its title differs", async () => {
+      vi.useRealTimers();
+      const theirs = { ...mockNote, title: "Título del móvil", version: 3 };
+      const setContentSpy = vi.fn();
+      mockEditorInstance.commands.setContent = setContentSpy;
+      render(
+        <NoteEditor
+          note={mockNote}
+          onSave={vi.fn().mockRejectedValue(new Error("conflict"))}
+          conflict
+          onResolveConflict={vi.fn().mockResolvedValue(theirs)}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Usar la otra" }));
+
+      expect(await screen.findByDisplayValue("Título del móvil")).toBeInTheDocument();
+      expect(setContentSpy).toHaveBeenCalledWith(theirs.content, { emitUpdate: false });
+    });
+
     it("records the latest edit before resolving, so the chosen copy has it", async () => {
       vi.useRealTimers();
       const calls: string[] = [];

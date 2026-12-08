@@ -124,7 +124,6 @@ describe("useNoteStore edit conflicts", () => {
     ).rejects.toBeInstanceOf(NoteConflictError);
 
     expect(server.get("n1")!.content).toBe("<p>del móvil</p>");
-    expect(vault).toBeNull();
     expect(useNoteStore.getState().conflicts.n1).toMatchObject({
       mine: { title: "Receta", content: "<p>mía</p>" },
       theirs: { title: "Receta (móvil)", content: "<p>del móvil</p>", version: 2 },
@@ -211,5 +210,98 @@ describe("useNoteStore edit conflicts", () => {
 
     expect(puts[0].body.baseVersion).toBeUndefined();
     expect(server.get("n1")!.content).toBe("<p>vieja</p>");
+  });
+
+  it("keeps my edit on the device while the conflict is open, so closing the app does not lose it", async () => {
+    otherDeviceSaves("Receta", "<p>del móvil</p>");
+    await useNoteStore.getState().updateNote("n1", { content: "<p>mía</p>" }).catch(() => undefined);
+    await useNoteStore.getState().updateNote("n1", { content: "<p>más mía</p>" }).catch(() => undefined);
+
+    expect(JSON.parse(vault!).n1).toMatchObject({ content: "<p>más mía</p>", baseVersion: 1 });
+  });
+
+  it("resolving the conflict removes the kept draft", async () => {
+    otherDeviceSaves("Receta", "<p>del móvil</p>");
+    await useNoteStore.getState().updateNote("n1", { content: "<p>mía</p>" }).catch(() => undefined);
+
+    await useNoteStore.getState().resolveConflict("n1", "theirs");
+
+    expect(JSON.parse(vault ?? "{}").n1).toBeUndefined();
+  });
+
+  it("syncing drafts skips a note whose conflict is open on screen", async () => {
+    otherDeviceSaves("Receta", "<p>del móvil</p>");
+    await useNoteStore.getState().updateNote("n1", { content: "<p>mía</p>" }).catch(() => undefined);
+    const before = server.size;
+
+    await useNoteStore.getState().syncDrafts();
+
+    expect(server.size).toBe(before);
+    expect(useNoteStore.getState().conflicts.n1).toBeDefined();
+  });
+
+  it("after a draft is pushed, the next save is based on the version it created", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch")) as unknown as typeof fetch;
+    await useNoteStore.getState().updateNote("n1", { content: "<p>sin conexión</p>" }).catch(() => undefined);
+    global.fetch = vi.fn(fakeFetch) as unknown as typeof fetch;
+    await useNoteStore.getState().syncDrafts();
+
+    await useNoteStore.getState().updateNote("n1", { content: "<p>sigo escribiendo</p>" });
+
+    expect(puts[puts.length - 1].body.baseVersion).toBe(2);
+    expect(server.get("n1")!.content).toBe("<p>sigo escribiendo</p>");
+  });
+
+  it("a late reload after a save does not roll back a newer save", async () => {
+    let releaseFirstGet: () => void = () => undefined;
+    let held = false;
+    global.fetch = vi.fn((url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && !held) {
+        held = true;
+        const snapshot = JSON.parse(JSON.stringify(server.get("n1")));
+        return new Promise((resolve) => {
+          releaseFirstGet = () => resolve({ ok: true, status: 200, json: async () => snapshot });
+        });
+      }
+      return fakeFetch(url, init);
+    }) as unknown as typeof fetch;
+
+    const first = useNoteStore.getState().updateNote("n1", { content: "<p>a</p>" });
+    await vi.waitFor(() => expect(held).toBe(true));
+    await useNoteStore.getState().updateNote("n1", { content: "<p>ab</p>" });
+    releaseFirstGet();
+    await first;
+    await useNoteStore.getState().updateNote("n1", { content: "<p>abc</p>" });
+
+    expect(puts[puts.length - 1].body.baseVersion).toBe(3);
+    expect(server.get("n1")!.content).toBe("<p>abc</p>");
+  });
+
+  it("retrying 'keep mine' after a failed save does not create a second copy", async () => {
+    otherDeviceSaves("Receta", "<p>del móvil</p>");
+    await useNoteStore.getState().updateNote("n1", { content: "<p>mía</p>" }).catch(() => undefined);
+    let failPut = true;
+    global.fetch = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "PUT" && failPut) {
+        failPut = false;
+        return respond(503, {});
+      }
+      return fakeFetch(url, init);
+    }) as unknown as typeof fetch;
+
+    await expect(useNoteStore.getState().resolveConflict("n1", "mine")).rejects.toThrow();
+    await useNoteStore.getState().resolveConflict("n1", "mine");
+
+    expect([...server.values()].filter((n) => n.title === "Receta (otra versión)")).toHaveLength(1);
+    expect(server.get("n1")!.content).toBe("<p>mía</p>");
+  });
+
+  it("'use theirs' returns the note now held, so the editor can load it", async () => {
+    otherDeviceSaves("Receta (móvil)", "<p>v1</p>");
+    await useNoteStore.getState().updateNote("n1", { title: "Mía", content: "<p>v1</p>" }).catch(() => undefined);
+
+    const kept = await useNoteStore.getState().resolveConflict("n1", "theirs");
+
+    expect(kept).toMatchObject({ title: "Receta (móvil)", content: "<p>v1</p>", version: 2 });
   });
 });
