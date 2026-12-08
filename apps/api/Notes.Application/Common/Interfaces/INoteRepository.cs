@@ -6,6 +6,8 @@ namespace Notes.Application.Common.Interfaces;
 public interface INoteRepository
 {
     Task<Note?> GetByIdAsync(Guid id, CancellationToken ct = default);
+    /// <summary>The note with this id of any user, also when it is in the trash.</summary>
+    Task<Note?> GetByIdIncludingTrashedAsync(Guid id, CancellationToken ct = default);
     Task<List<Note>> SearchAsync(Guid userId, string query, int skip, int take,
         Guid? tabId = null, List<Guid>? tagIds = null,
         SortBy sortBy = SortBy.CreatedAt, SortOrder sortOrder = SortOrder.Desc,

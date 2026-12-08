@@ -5,7 +5,7 @@ using Notes.Domain.Entities;
 
 namespace Notes.Application.Features.Notes.Commands.CreateNote;
 
-public class CreateNoteCommandHandler : IRequestHandler<CreateNoteCommand, Result<Guid>>
+public class CreateNoteCommandHandler : IRequestHandler<CreateNoteCommand, Result<CreatedNote>>
 {
     private readonly INoteRepository _noteRepository;
     private readonly ITabRepository _tabRepository;
@@ -24,14 +24,28 @@ public class CreateNoteCommandHandler : IRequestHandler<CreateNoteCommand, Resul
         _unitOfWork = unitOfWork;
     }
 
-    public async Task<Result<Guid>> Handle(CreateNoteCommand request, CancellationToken cancellationToken)
+    /// <summary>The requested id belongs to a note of another user.</summary>
+    public const string IdInUse = "This note id is already in use.";
+
+    public async Task<Result<CreatedNote>> Handle(CreateNoteCommand request, CancellationToken cancellationToken)
     {
+        if (request.Id is { } requestedId)
+        {
+            // A retry of a create that already reached the server (its answer
+            // was lost): return that note, even if it was trashed since.
+            var existing = await _noteRepository.GetByIdIncludingTrashedAsync(requestedId, cancellationToken);
+            if (existing is not null)
+                return existing.UserId == request.UserId
+                    ? Result<CreatedNote>.Ok(new CreatedNote(existing.Id, existing.Version, Created: false))
+                    : Result<CreatedNote>.Fail(IdInUse);
+        }
+
         var tab = await _tabRepository.GetByIdAsync(request.TabId, cancellationToken);
         if (tab is null || tab.UserId != request.UserId)
-            return Result<Guid>.Fail("Tab not found.");
+            return Result<CreatedNote>.Fail("Tab not found.");
 
         var note = new Note(
-            Guid.NewGuid(),
+            request.Id ?? Guid.NewGuid(),
             request.UserId,
             request.TabId,
             request.Title,
@@ -66,6 +80,6 @@ public class CreateNoteCommandHandler : IRequestHandler<CreateNoteCommand, Resul
         await _noteRepository.AddAsync(note, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        return Result<Guid>.Ok(note.Id);
+        return Result<CreatedNote>.Ok(new CreatedNote(note.Id, note.Version, Created: true));
     }
 }

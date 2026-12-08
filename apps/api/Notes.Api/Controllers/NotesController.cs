@@ -71,12 +71,17 @@ public class NotesController : ControllerBase
 
         var result = await _mediator.Send(
             new CreateNoteCommand(userId, request.TabId, request.Title, request.Content,
-                request.Language, request.TagNames), ct);
+                request.Language, request.TagNames, request.Id), ct);
 
         if (!result.IsSuccess)
-            return BadRequest(new { errors = result.Errors });
+            return result.Errors.Contains(CreateNoteCommandHandler.IdInUse)
+                ? Conflict(new { errors = result.Errors })
+                : BadRequest(new { errors = result.Errors });
 
-        return StatusCode(201, new { id = result.Value.ToString() });
+        var created = result.Value!;
+        // 200 when the id already existed: a retried create, nothing new.
+        return StatusCode(created.Created ? 201 : 200,
+            new { id = created.Id.ToString(), version = created.Version });
     }
 
     // PUT /api/notes/{id}
@@ -239,12 +244,18 @@ public class NotesController : ControllerBase
     }
 }
 
+/// <param name="Id">
+/// Optional id chosen by the device, for notes created without network.
+/// Sending the same create again returns the existing note (200) instead of a
+/// duplicate; an id of another user's note is rejected with 409.
+/// </param>
 public record CreateNoteRequest(
     Guid TabId,
     string Title,
     string Content,
     string Language,
-    List<string>? TagNames = null);
+    List<string>? TagNames = null,
+    Guid? Id = null);
 
 /// <param name="BaseVersion">
 /// Version of the note the edit is based on. When set and the note has moved
