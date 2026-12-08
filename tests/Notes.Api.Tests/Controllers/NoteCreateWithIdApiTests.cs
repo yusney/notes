@@ -28,6 +28,7 @@ public class NoteCreateWithIdApiTests : IClassFixture<NotesApiFactory>
         var body = await resp.Content.ReadFromJsonAsync<JsonElement>();
         body.GetProperty("id").GetString().Should().Be(id);
         body.GetProperty("version").GetInt32().Should().Be(1);
+        body.GetProperty("created").GetBoolean().Should().BeTrue();
         var note = await client.GetFromJsonAsync<JsonElement>($"/api/notes/{id}");
         note.GetProperty("title").GetString().Should().Be("Sin red");
         note.GetProperty("content").GetString().Should().Be("<p>hola</p>");
@@ -48,6 +49,7 @@ public class NoteCreateWithIdApiTests : IClassFixture<NotesApiFactory>
         var body = await resp.Content.ReadFromJsonAsync<JsonElement>();
         body.GetProperty("id").GetString().Should().Be(id);
         body.GetProperty("version").GetInt32().Should().Be(2);
+        body.GetProperty("created").GetBoolean().Should().BeFalse();
         var list = await client.GetFromJsonAsync<JsonElement>($"/api/notes?tabId={tabId}");
         list.GetProperty("totalCount").GetInt32().Should().Be(1);
         var note = await client.GetFromJsonAsync<JsonElement>($"/api/notes/{id}");

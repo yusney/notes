@@ -81,7 +81,7 @@ public class NotesController : ControllerBase
         var created = result.Value!;
         // 200 when the id already existed: a retried create, nothing new.
         return StatusCode(created.Created ? 201 : 200,
-            new { id = created.Id.ToString(), version = created.Version });
+            new { id = created.Id.ToString(), version = created.Version, created = created.Created });
     }
 
     // PUT /api/notes/{id}
