@@ -1,3 +1,4 @@
+import { loadOfflineCache } from "../lib/offlineCache";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
@@ -117,8 +118,20 @@ export function MainLayout() {
         searchQuery: "",
         selectedTagIds: [],
         isFavoriteOnly: false,
+        offlineNotes: {},
+        offlineLists: {},
+        listKey: null,
+        offlineOwner: null,
       });
       useTagStore.setState({ tags: [] });
+      // Show this user's saved copy at once; the requests below replace it
+      // with fresh data, or it stays on screen when there is no network.
+      const userId = useAuthStore.getState().user?.id;
+      if (userId) {
+        const cache = await loadOfflineCache(userId);
+        if (cache) await useNoteStore.getState().hydrateOffline(cache);
+        else useNoteStore.setState({ offlineOwner: userId });
+      }
       await usePreferencesStore.getState().fetchPreferences();
       const prefs = usePreferencesStore.getState();
       useNoteStore.setState({
@@ -350,7 +363,7 @@ export function MainLayout() {
               {error}
             </div>
           )}
-          {isLoading ? (
+          {isLoading && visibleNotes.length === 0 ? (
             <div className="flex flex-1 items-center justify-center text-sm text-text-secondary">Cargando notas…</div>
           ) : (
             <NoteList

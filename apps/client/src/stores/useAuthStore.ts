@@ -398,8 +398,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
     // Drafts are wiped only on an explicit logout, not when the session
     // expires: unsynced text must survive a re-login.
     await clearDrafts().catch(() => undefined);
-    await clearOfflineCache().catch(() => undefined);
+    // Signed out first, so a pending save of the offline copy is skipped
+    // instead of writing it back after it is deleted.
     await get().clearSession();
+    await clearOfflineCache().catch(() => undefined);
   },
 
   clearSession: async () => {
@@ -448,8 +450,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
       }
       throw new ApiClientError(message, res.status);
     }
-    await clearOfflineCache().catch(() => undefined);
     await get().clearSession();
+    await clearOfflineCache().catch(() => undefined);
     return "deleted";
   },
 
