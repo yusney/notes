@@ -221,16 +221,23 @@ public sealed class ApplicationDbContext : DbContext, IUnitOfWork
         command.Parameters.Add(parameter);
     }
 
-    // The in-memory provider (API tests) has no transactions or row locks.
-    private static readonly Dictionary<Guid, long> InMemorySeqs = new();
-
-    private static long NextSeqInMemory(Guid userId)
+    /// <summary>
+    /// The in-memory provider (API tests) has no transactions or row locks:
+    /// the user's number is read and saved like any other value.
+    /// </summary>
+    private long NextSeqInMemory(Guid userId)
     {
-        lock (InMemorySeqs)
+        var user = Users.Find(userId);
+        if (user is null) return 0L;
+        var entry = Entry(user);
+        if (entry.State == EntityState.Added)
         {
-            InMemorySeqs[userId] = InMemorySeqs.GetValueOrDefault(userId) + 1;
-            return InMemorySeqs[userId];
+            entry.Property(SyncColumns.SyncSeq).CurrentValue = 1L;
+            return 1L;
         }
+        var next = (long)entry.Property(SyncColumns.SyncSeq).CurrentValue! + 1;
+        entry.Property(SyncColumns.SyncSeq).CurrentValue = next;
+        return next;
     }
 
     public async Task<bool> TrySaveChangesAsync(CancellationToken ct = default)
