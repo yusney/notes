@@ -25,6 +25,8 @@ async function clearToken(): Promise<void> {
 
 // ─── Raw refresh — plain fetch, bypasses the API client interceptor ──────────
 // This prevents the 401-retry loop that would happen if we used apiClient here.
+const REJECTED_STATUSES = new Set([400, 401, 403]);
+
 // "offline": no answer, or the server failed (5xx, 429). Only an answer that
 // refuses the token is "rejected": a missing network must never delete the
 // session saved on the device.
@@ -35,9 +37,10 @@ async function rawRefresh(refreshToken: string): Promise<AuthTokens | "rejected"
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token: refreshToken }),
     });
-    if (res.status >= 500 || res.status === 429) return "offline";
-    if (!res.ok) return "rejected";
-    return (await res.json()) as AuthTokens;
+    if (res.ok) return (await res.json()) as AuthTokens;
+    // Only the API refusing the token ends the session. Anything else (5xx,
+    // 429, a proxy or captive portal answering 407/408) means "not reachable".
+    return REJECTED_STATUSES.has(res.status) ? "rejected" : "offline";
   } catch {
     return "offline";
   }
@@ -120,8 +123,7 @@ async function fetchProfileResult(accessToken: string): Promise<User | null | "o
     const res = await fetchWithTimeout(`${getApiBaseUrl()}/api/user/profile`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
-    if (res.status >= 500 || res.status === 429) return "offline";
-    if (!res.ok) return null;
+    if (!res.ok) return REJECTED_STATUSES.has(res.status) || res.status === 404 ? null : "offline";
     const data = await res.json();
     return { ...data, name: data.displayName ?? data.name ?? data.email } as User;
   } catch {
@@ -150,6 +152,12 @@ interface AuthState {
   accessToken: string | null;
   isAuthenticated: boolean;
   isInitialized: boolean;
+  /**
+   * A saved session could not be checked (no answer, or the server failed)
+   * and there is no offline copy to open: wait for the server instead of
+   * asking to sign in again.
+   */
+  isSessionPending: boolean;
   isLoading: boolean;
   error: string | null;
 
@@ -197,41 +205,51 @@ export const useAuthStore = create<AuthState>((set, get) => {
    * the "Sin conexión" screen.
    */
   async function applyRestore(outcome: RefreshOutcome): Promise<void> {
+    // A logout or a new sign-in while this restore awaits must win.
+    const generation = sessionGeneration;
+    const current = () => generation === sessionGeneration;
     if (outcome.status === "superseded") return;
     if (outcome.status === "offline") {
       const cache = await loadOfflineCache();
-      if (cache) set({ user: cache.user, isAuthenticated: true });
-      set({ isInitialized: true });
+      if (!current()) return;
+      if (cache) set({ user: cache.user, isAuthenticated: true, isSessionPending: false, isInitialized: true });
+      else set({ isSessionPending: true, isInitialized: true });
       return;
     }
     if (outcome.status === "rejected") {
-      // The server refused the token: clear it and show login.
+      // The server refused the token: clear it and the offline copy, show login.
       await clearToken();
-      set({ user: null, accessToken: null, isAuthenticated: false, isInitialized: true });
+      await clearOfflineCache().catch(() => undefined);
+      if (!current()) return;
+      set({ user: null, accessToken: null, isAuthenticated: false, isSessionPending: false, isInitialized: true });
       return;
     }
     if (outcome.status !== "refreshed") {
-      set({ isInitialized: true });
+      set({ isSessionPending: false, isInitialized: true });
       return;
     }
     const { tokens } = outcome;
+    // The fresh token is usable at once: requests made while the profile
+    // loads must not start a second refresh.
+    set({ accessToken: tokens.accessToken });
     const user = await fetchProfileResult(tokens.accessToken);
+    if (!current()) return;
     if (user === "offline") {
       // The session is valid; only the profile could not be read.
       const cache = await loadOfflineCache();
-      set({
-        accessToken: tokens.accessToken,
-        ...(cache ? { user: cache.user, isAuthenticated: true } : {}),
-        isInitialized: true,
-      });
+      if (!current()) return;
+      set(cache
+        ? { user: cache.user, isAuthenticated: true, isSessionPending: false, isInitialized: true }
+        : { isSessionPending: true, isInitialized: true });
       return;
     }
     if (!user) {
       await clearToken();
-      set({ user: null, accessToken: null, isAuthenticated: false, isInitialized: true });
+      if (!current()) return;
+      set({ user: null, accessToken: null, isAuthenticated: false, isSessionPending: false, isInitialized: true });
       return;
     }
-    set({ user, accessToken: tokens.accessToken, isAuthenticated: true, isInitialized: true });
+    set({ user, accessToken: tokens.accessToken, isAuthenticated: true, isSessionPending: false, isInitialized: true });
   }
 
   return {
@@ -239,6 +257,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
   accessToken: null,
   isAuthenticated: false,
   isInitialized: false,
+  isSessionPending: false,
   isLoading: false,
   error: null,
 
@@ -412,6 +431,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
       accessToken: null,
       isAuthenticated: false,
       isInitialized: true,
+      isSessionPending: false,
       error: null,
     });
   },
@@ -465,8 +485,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
     if (outcome.status === "offline") return;
     if (outcome.status !== "refreshed") {
       // The session expired: end it on this device only. Drafts stay so the
-      // unsynced text survives signing in again.
+      // unsynced text survives signing in again; the offline copy goes, so
+      // it can never open for whoever signs in next.
       await get().clearSession();
+      await clearOfflineCache().catch(() => undefined);
       return;
     }
     set({ accessToken: outcome.tokens.accessToken });

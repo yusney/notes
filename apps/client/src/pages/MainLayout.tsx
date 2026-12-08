@@ -1,4 +1,4 @@
-import { loadOfflineCache } from "../lib/offlineCache";
+import { clearOfflineCache, loadOfflineCache } from "../lib/offlineCache";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
@@ -129,8 +129,13 @@ export function MainLayout() {
       const userId = useAuthStore.getState().user?.id;
       if (userId) {
         const cache = await loadOfflineCache(userId);
-        if (cache) await useNoteStore.getState().hydrateOffline(cache);
-        else useNoteStore.setState({ offlineOwner: userId });
+        if (cache) {
+          await useNoteStore.getState().hydrateOffline(cache);
+        } else {
+          // A copy of another account must not survive to open offline.
+          await clearOfflineCache().catch(() => undefined);
+          useNoteStore.setState({ offlineOwner: userId });
+        }
       }
       await usePreferencesStore.getState().fetchPreferences();
       const prefs = usePreferencesStore.getState();

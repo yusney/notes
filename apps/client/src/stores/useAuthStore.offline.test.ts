@@ -137,4 +137,67 @@ describe("useAuthStore without network", () => {
 
     expect(vault.cache).toBeNull();
   });
+
+  it("logging out during a reconnect retry stays signed out", async () => {
+    vault.cache = cacheFor("u1");
+    await useAuthStore.getState().initialize();
+    online = true;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    const serve = global.fetch;
+    global.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/user/profile")) await gate;
+      return (serve as (u: string, i?: RequestInit) => Promise<Response>)(url, init);
+    }) as unknown as typeof fetch;
+
+    const retry = useAuthStore.getState().retryConnection();
+    await vi.waitFor(() => expect(vault.token).toBe("rt-2"));
+    await useAuthStore.getState().logout();
+    release();
+    await retry;
+
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().accessToken).toBeNull();
+  });
+
+  it("a session the server rejects also removes the saved copy", async () => {
+    vault.cache = cacheFor("u1");
+    online = true;
+    refreshStatus = 401;
+
+    await useAuthStore.getState().initialize();
+
+    expect(vault.cache).toBeNull();
+  });
+
+  it("an expired session during use removes the saved copy but keeps drafts", async () => {
+    vault.cache = cacheFor("u1");
+    vault.drafts = JSON.stringify({ n1: { title: "t", content: "c", tagNames: [], savedAt: "" } });
+    online = true;
+    refreshStatus = 401;
+    useAuthStore.setState({ user: USER, accessToken: "access-1", isAuthenticated: true, isInitialized: true });
+
+    await useAuthStore.getState().refreshAccessToken();
+
+    expect(vault.cache).toBeNull();
+    expect(vault.drafts).not.toBeNull();
+  });
+
+  it.each([407, 408])("a %i answer (proxy, captive portal) is not a rejection", async (status) => {
+    online = true;
+    refreshStatus = status;
+
+    await useAuthStore.getState().initialize();
+
+    expect(vault.token).toBe("rt-1");
+  });
+
+  it("a server error at startup with no saved copy waits for the server instead of asking to sign in", async () => {
+    online = true;
+    refreshStatus = 503;
+
+    await useAuthStore.getState().initialize();
+
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, isSessionPending: true });
+  });
 });

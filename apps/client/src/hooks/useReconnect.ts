@@ -9,13 +9,16 @@ export const RECONNECT_INTERVAL_MS = 15_000;
  * is back online and every RECONNECT_INTERVAL_MS (a network can be "up"
  * without reaching the API, so the `online` event alone is not enough).
  */
-export function useReconnect(reconnect: () => unknown): void {
+export function useReconnect(reconnect: () => unknown, active?: boolean): void {
   const isOffline = useConnectivityStore((s) => s.isOffline);
+  // `active` overrides the offline state, e.g. when the server answered with
+  // an error but the session still could not be checked.
+  const enabled = active ?? isOffline;
   const latest = useRef(reconnect);
   latest.current = reconnect;
 
   useEffect(() => {
-    if (!isOffline) return;
+    if (!enabled) return;
     const run = () => void latest.current();
     window.addEventListener("online", run);
     const timer = setInterval(run, RECONNECT_INTERVAL_MS);
@@ -23,5 +26,5 @@ export function useReconnect(reconnect: () => unknown): void {
       window.removeEventListener("online", run);
       clearInterval(timer);
     };
-  }, [isOffline]);
+  }, [enabled]);
 }

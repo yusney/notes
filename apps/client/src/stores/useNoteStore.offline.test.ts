@@ -169,4 +169,18 @@ describe("useNoteStore offline copy", () => {
     expect(s.offlineNotes.a).toBeUndefined();
     expect(Object.values(s.offlineLists).flat()).not.toContain("a");
   });
+
+  it("switching space keeps the saved 'all' list", async () => {
+    global.fetch = vi.fn((url: string) =>
+      url.includes("tabId=t2")
+        ? ok({ items: [note("c", "t2")], totalCount: 1, page: 1, pageSize: 10 })
+        : ok({ items: [note("a", "t1"), note("b", "t1")], totalCount: 2, page: 1, pageSize: 10 }),
+    ) as unknown as typeof fetch;
+    await useNoteStore.getState().fetchNotes();
+
+    useNoteStore.getState().setActiveTab("t2");
+    await vi.waitFor(() => expect(useNoteStore.getState().offlineLists.t2).toEqual(["c"]));
+
+    expect(useNoteStore.getState().offlineLists.all).toEqual(["a", "b"]);
+  });
 });

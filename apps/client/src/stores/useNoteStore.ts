@@ -450,7 +450,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     // tap from the drawer doesn't churn pagination state. See
     // REQ-TAB-04 "Tapping the active tab is idempotent".
     if (get().activeTabId === tabId) return;
-    set({ activeTabId: tabId, activeNoteId: null, page: 1, visibleNoteIds: [] });
+    set({ activeTabId: tabId, activeNoteId: null, page: 1, visibleNoteIds: [], listKey: null });
     // Re-fetch notes for the newly selected tab. Without this the
     // accumulated `notes` array still holds the previous tab's rows
     // and `filteredNotes()` returns stale data (or empty results if
@@ -850,7 +850,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
 
   setActiveNote: (noteId) => set({ activeNoteId: noteId }),
 
-  setSearchQuery: (query) => set({ searchQuery: query, page: 1, visibleNoteIds: [] }),
+  setSearchQuery: (query) => set({ searchQuery: query, page: 1, visibleNoteIds: [], listKey: null }),
 
   notesForActiveTab: () => {
     const { notes, activeTabId } = get();
@@ -868,7 +868,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     return activeTabNotes.filter((note) => visibleIdSet.has(note.id));
   },
 
-  setSelectedTagIds: (ids) => set({ selectedTagIds: ids, page: 1, visibleNoteIds: [] }),
+  setSelectedTagIds: (ids) => set({ selectedTagIds: ids, page: 1, visibleNoteIds: [], listKey: null }),
 
   toggleTagFilter: (id) =>
     set((s) => ({
@@ -877,13 +877,14 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         : [...s.selectedTagIds, id],
       page: 1,
       visibleNoteIds: [],
+      listKey: null,
     })),
 
-  clearTagFilters: () => set({ selectedTagIds: [], page: 1, visibleNoteIds: [] }),
+  clearTagFilters: () => set({ selectedTagIds: [], page: 1, visibleNoteIds: [], listKey: null }),
 
-  setSortBy: (sortBy) => set({ sortBy, page: 1, visibleNoteIds: [] }),
-  setSortOrder: (sortOrder) => set({ sortOrder, page: 1, visibleNoteIds: [] }),
-  setFavoriteFilter: (isFavoriteOnly) => set({ isFavoriteOnly, page: 1, visibleNoteIds: [] }),
+  setSortBy: (sortBy) => set({ sortBy, page: 1, visibleNoteIds: [], listKey: null }),
+  setSortOrder: (sortOrder) => set({ sortOrder, page: 1, visibleNoteIds: [], listKey: null }),
+  setFavoriteFilter: (isFavoriteOnly) => set({ isFavoriteOnly, page: 1, visibleNoteIds: [], listKey: null }),
 
   setPage: async (page) => {
     const { totalPages, page: currentPage, activeTabId } = get();
@@ -902,7 +903,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     await get().setPage(get().page - 1);
   },
 
-  resetPage: () => set({ page: 1, visibleNoteIds: [] }),
+  resetPage: () => set({ page: 1, visibleNoteIds: [], listKey: null }),
 }));
 
 // Keep the offline copy in step with what is shown: every note loaded (and its

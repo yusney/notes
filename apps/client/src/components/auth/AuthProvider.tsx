@@ -2,7 +2,6 @@ import { ReactNode, useEffect } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { configureApiClient } from "../../api/client";
-import { useConnectivityStore } from "../../stores/useConnectivityStore";
 import { useReconnect } from "../../hooks/useReconnect";
 
 interface AuthProviderProps {
@@ -23,12 +22,12 @@ function LoadingScreen() {
 }
 
 /**
- * Shown when a saved session could not be checked because the API was not
- * reachable and there is no offline copy to open. Retries on its own.
+ * Shown when a saved session could not be checked (the API did not answer or
+ * failed) and there is no offline copy to open. Retries on its own.
  */
 function OfflineStartScreen() {
   const retryConnection = useAuthStore((s) => s.retryConnection);
-  useReconnect(retryConnection);
+  useReconnect(retryConnection, true);
   return (
     <div className="flex min-h-screen items-center justify-center bg-surface px-6">
       <div className="max-w-sm text-center">
@@ -75,7 +74,7 @@ interface RequireAuthProps {
 export function RequireAuth({ children }: RequireAuthProps) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const isInitialized = useAuthStore((s) => s.isInitialized);
-  const isOffline = useConnectivityStore((s) => s.isOffline);
+  const isSessionPending = useAuthStore((s) => s.isSessionPending);
   const location = useLocation();
 
   // Don't redirect while still initializing (prevents flash to login)
@@ -85,7 +84,7 @@ export function RequireAuth({ children }: RequireAuthProps) {
 
   // The saved session could not be checked: wait for the network instead
   // of sending the user to sign in again.
-  if (!isAuthenticated && isOffline) {
+  if (!isAuthenticated && isSessionPending) {
     return <OfflineStartScreen />;
   }
 

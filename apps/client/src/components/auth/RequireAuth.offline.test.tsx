@@ -21,7 +21,7 @@ let retryConnection: ReturnType<typeof vi.fn<() => Promise<void>>>;
 
 beforeEach(() => {
   retryConnection = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
-  useAuthStore.setState({ isAuthenticated: false, isInitialized: true, user: null, accessToken: null, retryConnection });
+  useAuthStore.setState({ isAuthenticated: false, isInitialized: true, isSessionPending: true, user: null, accessToken: null, retryConnection });
   useConnectivityStore.setState({ isOffline: true });
 });
 
@@ -31,6 +31,24 @@ afterEach(() => {
 });
 
 describe("RequireAuth without network", () => {
+  it("waits for the server even when it answered with an error (server down)", () => {
+    useConnectivityStore.setState({ isOffline: false });
+
+    renderGate();
+
+    expect(screen.getByRole("heading", { name: "Sin conexión" })).toBeInTheDocument();
+  });
+
+  it("retries on its own while the server is down even if the device is online", () => {
+    vi.useFakeTimers();
+    useConnectivityStore.setState({ isOffline: false });
+    renderGate();
+
+    act(() => { vi.advanceTimersByTime(15_000); });
+
+    expect(retryConnection).toHaveBeenCalled();
+  });
+
   it("shows 'Sin conexión' with 'Reintentar' instead of the login when the session could not be checked", () => {
     renderGate();
 
@@ -59,15 +77,15 @@ describe("RequireAuth without network", () => {
     renderGate();
 
     act(() => {
-      useAuthStore.setState({ isAuthenticated: true });
+      useAuthStore.setState({ isAuthenticated: true, isSessionPending: false });
       useConnectivityStore.setState({ isOffline: false });
     });
 
     expect(screen.getByText("Protected content")).toBeInTheDocument();
   });
 
-  it("still goes to the login when online and signed out", () => {
-    useConnectivityStore.setState({ isOffline: false });
+  it("still goes to the login when signed out with no pending session", () => {
+    useAuthStore.setState({ isSessionPending: false });
 
     renderGate();
 
