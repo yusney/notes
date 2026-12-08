@@ -40,14 +40,13 @@ export function ConnectivityNotice() {
 
   if (!isOffline || !isAuthenticated) return null;
   return (
-    <div
-      role="status"
+    <output
       aria-live="polite"
       data-testid="connectivity-notice"
       className="fixed bottom-20 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center gap-2 border border-border bg-surface-elevated px-4 py-2 text-sm text-text-primary shadow-lg md:bottom-6"
     >
       <span className="font-semibold">Sin conexión</span>
       <span className="text-text-secondary">· mostrando lo guardado en este dispositivo</span>
-    </div>
+    </output>
   );
 }
