@@ -95,4 +95,18 @@ describe("OfflineCacheSync", () => {
     expect(calls).toContain("delete_offline_cache");
     expect(calls.lastIndexOf("save_offline_cache")).toBeLessThan(calls.lastIndexOf("delete_offline_cache"));
   });
+
+  it("does not rewrite the vault when the copy did not change", async () => {
+    render(<OfflineCacheSync />);
+    act(() => useNoteStore.setState({ offlineNotes: { a: note("a", "<p>x</p>") }, offlineLists: { all: ["a"] } }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS); });
+    const writes = () => vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "save_offline_cache").length;
+    expect(writes()).toBe(1);
+
+    // Same content again (for example a refetch that returns the same notes).
+    act(() => useNoteStore.setState({ offlineNotes: { a: note("a", "<p>x</p>") }, offlineLists: { all: ["a"] } }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS); });
+
+    expect(writes()).toBe(1);
+  });
 });

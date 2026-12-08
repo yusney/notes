@@ -5,7 +5,7 @@ import { saveOfflineCache } from "../lib/offlineCache";
 import type { Note } from "../types";
 
 /** Changes are saved together after this pause (each save rewrites the vault). */
-export const SAVE_DELAY_MS = 1_500;
+export const SAVE_DELAY_MS = 3_000;
 
 /**
  * Saves the signed-in user's offline copy (profile, spaces, notes and lists)
@@ -14,6 +14,8 @@ export const SAVE_DELAY_MS = 1_500;
 export function OfflineCacheSync() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
+    // What was last written: an identical copy is not written again.
+    let lastSaved: string | null = null;
 
     function save() {
       timer = null;
@@ -26,7 +28,13 @@ export function OfflineCacheSync() {
       const keep = new Set([...Object.values(offlineLists).flat(), ...notes.map((n) => n.id)]);
       const kept: Record<string, Note> = {};
       for (const [id, n] of Object.entries(offlineNotes)) if (keep.has(id)) kept[id] = n;
-      void saveOfflineCache({ userId: user.id, user, tabs, notes: kept, lists: offlineLists }).catch(() => undefined);
+      const cache = { userId: user.id, user, tabs, notes: kept, lists: offlineLists };
+      const serialized = JSON.stringify(cache);
+      if (serialized === lastSaved) return;
+      lastSaved = serialized;
+      void saveOfflineCache(cache).catch(() => {
+        lastSaved = null;
+      });
     }
 
     function schedule() {

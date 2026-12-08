@@ -28,6 +28,15 @@ export class NetworkError extends Error {
 export const REQUEST_TIMEOUT_MS = 10_000;
 
 /**
+ * While the API is known to be unreachable, one request at a time checks
+ * whether it is back, with this shorter limit; the others fail at once so
+ * the app falls back to what is saved without waiting.
+ */
+export const OFFLINE_CHECK_TIMEOUT_MS = 4_000;
+
+let offlineCheckRunning = false;
+
+/**
  * fetch with a time limit. Rejects with NetworkError when there is no answer;
  * records whether the API was reachable for the "Sin conexión" notice.
  */
@@ -38,6 +47,12 @@ export async function fetchWithTimeout(
   /** False for requests that do not reach the API (they say nothing about it). */
   trackConnectivity = true,
 ): Promise<Response> {
+  let isCheck = false;
+  if (trackConnectivity && useConnectivityStore.getState().isOffline) {
+    if (offlineCheckRunning) throw new NetworkError("The API is not reachable.");
+    offlineCheckRunning = isCheck = true;
+    timeoutMs = Math.min(timeoutMs, OFFLINE_CHECK_TIMEOUT_MS);
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -49,6 +64,7 @@ export async function fetchWithTimeout(
     throw new NetworkError(err instanceof Error ? err.message : undefined);
   } finally {
     clearTimeout(timer);
+    if (isCheck) offlineCheckRunning = false;
   }
 }
 

@@ -412,4 +412,14 @@ describe("creating notes without network", () => {
 
     expect(seen.some((x) => x.isLoading || x.error)).toBe(false);
   });
+
+  it("the delete dialog does not ask the server about links for a note not uploaded yet", async () => {
+    const note = await createOffline();
+    useConnectivityStore.setState({ isOffline: false });
+    online = true;
+    calls = [];
+
+    expect(await useNoteStore.getState().getShareWarning(note.id)).toEqual({ hasActiveShares: false, count: 0 });
+    expect(calls).toEqual([]);
+  });
 });

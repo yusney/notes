@@ -1103,6 +1103,11 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
   },
 
   getShareWarning: async (noteId) => {
+    // A note not uploaded yet cannot have links, and without network the
+    // answer would only make the delete dialog wait.
+    if (get().unsyncedNotes[noteId] || useConnectivityStore.getState().isOffline) {
+      return { hasActiveShares: false, count: 0 };
+    }
     const result = await apiClient.get<{ hasActiveShares: boolean; count: number }>(
       `/api/notes/${noteId}/share-warning`
     );

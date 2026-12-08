@@ -50,9 +50,19 @@ fn vault_client(sh: &Stronghold) -> Result<Client, String> {
     }
 }
 
+/// Vault commands run off the UI thread (async Tauri commands), possibly in
+/// parallel. Each write rewrites the whole snapshot file, so reads and writes
+/// go one at a time.
+static VAULT_IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn vault_io() -> std::sync::MutexGuard<'static, ()> {
+    VAULT_IO.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Insert a UTF-8 string value into the vault and persist the snapshot to
 /// disk so the write survives process restarts.
 pub fn vault_save(sh: &Stronghold, key: &[u8], value: &str) -> Result<(), String> {
+    let _io = vault_io();
     vault_client(sh)?
         .store()
         .insert(key.to_vec(), value.as_bytes().to_vec(), None)
@@ -63,6 +73,7 @@ pub fn vault_save(sh: &Stronghold, key: &[u8], value: &str) -> Result<(), String
 /// Read a value from the vault. Returns `Ok(None)` if the key was never
 /// written.
 pub fn vault_load(sh: &Stronghold, key: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let _io = vault_io();
     vault_client(sh)?.store().get(key).map_err(|e| e.to_string())
 }
 
@@ -70,6 +81,7 @@ pub fn vault_load(sh: &Stronghold, key: &[u8]) -> Result<Option<Vec<u8>>, String
 /// deleting a missing key is treated as success so `delete_token` never
 /// errors on a stale entry.
 pub fn vault_delete(sh: &Stronghold, key: &[u8]) -> Result<(), String> {
+    let _io = vault_io();
     // `delete` returns the previous value if any; we ignore it because we
     // only care that the entry is gone afterwards.
     let _ = vault_client(sh)?
@@ -368,5 +380,31 @@ mod tests {
             vault_load(&sh, VAULT_KEY_REFRESH_TOKEN).unwrap().as_deref(),
             Some(&b"token"[..])
         );
+    }
+
+    #[test]
+    fn parallel_writes_all_persist_and_the_snapshot_stays_readable() {
+        let path = temp_snapshot_path();
+        let sh = std::sync::Arc::new(open_vault(&path, &key(5, true)).expect("open"));
+        let writers: Vec<_> = [VAULT_KEY_REFRESH_TOKEN, VAULT_KEY_NOTE_DRAFTS, VAULT_KEY_OFFLINE_CACHE]
+            .into_iter()
+            .map(|k| {
+                let sh = sh.clone();
+                std::thread::spawn(move || {
+                    for i in 0..5 {
+                        vault_save(&sh, k, &format!("value-{i}")).expect("save");
+                    }
+                })
+            })
+            .collect();
+        for w in writers {
+            w.join().expect("writer");
+        }
+        drop(sh);
+        let reopened = open_vault(&path, &key(5, false)).expect("reopen");
+        for k in [VAULT_KEY_REFRESH_TOKEN, VAULT_KEY_NOTE_DRAFTS, VAULT_KEY_OFFLINE_CACHE] {
+            assert_eq!(vault_load(&reopened, k).expect("load").as_deref(), Some(&b"value-4"[..]));
+        }
+        let _ = std::fs::remove_file(&path);
     }
 }

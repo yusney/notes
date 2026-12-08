@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { createApiClient, NetworkError, REQUEST_TIMEOUT_MS } from "./client";
+import { createApiClient, NetworkError, OFFLINE_CHECK_TIMEOUT_MS, REQUEST_TIMEOUT_MS } from "./client";
 import { useConnectivityStore } from "../stores/useConnectivityStore";
 
 const client = createApiClient({ getBaseUrl: () => "http://api.test" });
@@ -39,6 +39,37 @@ describe("api client without network", () => {
 
     await expect(client.get("/api/notes/x")).rejects.toMatchObject({ statusCode: 404 });
 
+    expect(useConnectivityStore.getState().isOffline).toBe(false);
+  });
+
+  it("while offline, only one request at a time checks the connection; the rest fail at once", async () => {
+    vi.useFakeTimers();
+    useConnectivityStore.setState({ isOffline: true });
+    global.fetch = vi.fn((_url: string, init?: RequestInit) =>
+      new Promise((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }),
+    ) as unknown as typeof fetch;
+
+    const check = client.get("/api/tabs");
+    const checkAssertion = expect(check).rejects.toBeInstanceOf(NetworkError);
+    await expect(client.get("/api/notes")).rejects.toBeInstanceOf(NetworkError);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+
+    // The check itself gives up sooner than a normal request.
+    await vi.advanceTimersByTimeAsync(OFFLINE_CHECK_TIMEOUT_MS);
+    await checkAssertion;
+    expect(OFFLINE_CHECK_TIMEOUT_MS).toBeLessThan(REQUEST_TIMEOUT_MS);
+  });
+
+  it("once a check gets an answer, requests go out normally again", async () => {
+    useConnectivityStore.setState({ isOffline: true });
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] }) as unknown as typeof fetch;
+
+    await client.get("/api/tabs");
+    await Promise.all([client.get("/api/notes"), client.get("/api/tags")]);
+
+    expect(global.fetch).toHaveBeenCalledTimes(3);
     expect(useConnectivityStore.getState().isOffline).toBe(false);
   });
 });

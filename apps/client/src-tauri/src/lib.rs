@@ -51,7 +51,7 @@ fn get_stronghold(app: &tauri::AppHandle) -> Result<&Stronghold, String> {
 
 /// Saves the refresh token in the encrypted Stronghold vault.
 #[tauri::command]
-fn save_token(app: tauri::AppHandle, token: String) -> Result<(), String> {
+async fn save_token(app: tauri::AppHandle, token: String) -> Result<(), String> {
     let sh = get_stronghold(&app)?;
     vault::vault_save(sh, vault::VAULT_KEY_REFRESH_TOKEN, &token)
 }
@@ -59,7 +59,7 @@ fn save_token(app: tauri::AppHandle, token: String) -> Result<(), String> {
 /// Loads the refresh token from the encrypted Stronghold vault.
 /// Returns `None` if no token has been persisted yet.
 #[tauri::command]
-fn load_token(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn load_token(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let sh = get_stronghold(&app)?;
     vault::vault_load(sh, vault::VAULT_KEY_REFRESH_TOKEN)
         .map(|opt| opt.and_then(|b| String::from_utf8(b).ok()))
@@ -68,21 +68,21 @@ fn load_token(app: tauri::AppHandle) -> Result<Option<String>, String> {
 /// Deletes the refresh token from the encrypted Stronghold vault.
 /// Idempotent — never errors on a missing entry.
 #[tauri::command]
-fn delete_token(app: tauri::AppHandle) -> Result<(), String> {
+async fn delete_token(app: tauri::AppHandle) -> Result<(), String> {
     let sh = get_stronghold(&app)?;
     vault::vault_delete(sh, vault::VAULT_KEY_REFRESH_TOKEN)
 }
 
 /// Saves the JSON map of unsynced note drafts in the encrypted vault.
 #[tauri::command]
-fn save_note_drafts(app: tauri::AppHandle, drafts: String) -> Result<(), String> {
+async fn save_note_drafts(app: tauri::AppHandle, drafts: String) -> Result<(), String> {
     let sh = get_stronghold(&app)?;
     vault::vault_save(sh, vault::VAULT_KEY_NOTE_DRAFTS, &drafts)
 }
 
 /// Loads the JSON map of unsynced note drafts, or `None` when there are none.
 #[tauri::command]
-fn load_note_drafts(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn load_note_drafts(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let sh = get_stronghold(&app)?;
     vault::vault_load(sh, vault::VAULT_KEY_NOTE_DRAFTS)
         .map(|opt| opt.and_then(|b| String::from_utf8(b).ok()))
@@ -90,21 +90,21 @@ fn load_note_drafts(app: tauri::AppHandle) -> Result<Option<String>, String> {
 
 /// Deletes every note draft (explicit logout). Idempotent.
 #[tauri::command]
-fn delete_note_drafts(app: tauri::AppHandle) -> Result<(), String> {
+async fn delete_note_drafts(app: tauri::AppHandle) -> Result<(), String> {
     let sh = get_stronghold(&app)?;
     vault::vault_delete(sh, vault::VAULT_KEY_NOTE_DRAFTS)
 }
 
 /// Saves the offline copy (profile, spaces, notes) in the encrypted vault.
 #[tauri::command]
-fn save_offline_cache(app: tauri::AppHandle, cache: String) -> Result<(), String> {
+async fn save_offline_cache(app: tauri::AppHandle, cache: String) -> Result<(), String> {
     let sh = get_stronghold(&app)?;
     vault::vault_save(sh, vault::VAULT_KEY_OFFLINE_CACHE, &cache)
 }
 
 /// Loads the offline copy, or `None` when there is none.
 #[tauri::command]
-fn load_offline_cache(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn load_offline_cache(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let sh = get_stronghold(&app)?;
     vault::vault_load(sh, vault::VAULT_KEY_OFFLINE_CACHE)
         .map(|opt| opt.and_then(|b| String::from_utf8(b).ok()))
@@ -112,7 +112,7 @@ fn load_offline_cache(app: tauri::AppHandle) -> Result<Option<String>, String> {
 
 /// Deletes the offline copy (logout, account deletion). Idempotent.
 #[tauri::command]
-fn delete_offline_cache(app: tauri::AppHandle) -> Result<(), String> {
+async fn delete_offline_cache(app: tauri::AppHandle) -> Result<(), String> {
     let sh = get_stronghold(&app)?;
     vault::vault_delete(sh, vault::VAULT_KEY_OFFLINE_CACHE)
 }
