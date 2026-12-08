@@ -219,4 +219,104 @@ describe("creating notes without network", () => {
 
     expect(useNoteStore.getState().visibleNoteIds).toContain(note.id);
   });
+
+  it("another account never sees or uploads a pending note", async () => {
+    useNoteStore.setState({ offlineOwner: "userA" });
+    const note = await createOffline("secreto de A");
+    // A's session expired (drafts are kept); B signs in on this device.
+    useNoteStore.setState({
+      offlineOwner: "userB", tabs: [{ id: "tB", name: "B", noteCount: 0 } as never],
+      unsyncedNotes: {}, notes: [], visibleNoteIds: [], offlineLists: {},
+    });
+
+    await useNoteStore.getState().restorePending();
+    online = true;
+    handler = (c) => (c.method === "POST" && c.body?.tabId !== "tB" ? { status: 400, body: { errors: ["Tab not found."] } } : undefined);
+    await useNoteStore.getState().syncDrafts();
+
+    expect(useNoteStore.getState().unsyncedNotes[note.id]).toBeUndefined();
+    expect(useNoteStore.getState().notes.some((n) => n.id === note.id)).toBe(false);
+    expect(writes().some((c) => c.body?.id === note.id && c.method === "POST" && c.body?.tabId === "tB")).toBe(false);
+    // A's text stays on the device for when A signs in again.
+    expect(stored()[note.id]).toMatchObject({ title: "secreto de A" });
+  });
+
+  it("an edit left by another account is not sent under this account", async () => {
+    vault = JSON.stringify({ n9: { title: "de A", content: "x", tagNames: [], baseVersion: 1, ownerId: "userA", savedAt: "" } });
+    useNoteStore.setState({ offlineOwner: "userB" });
+    online = true;
+
+    await useNoteStore.getState().syncDrafts();
+
+    expect(writes()).toEqual([]);
+    expect(stored().n9).toBeDefined();
+  });
+
+  it("a note created offline shows after switching spaces offline", async () => {
+    useNoteStore.setState({ offlineLists: { all: [], t1: [] }, listKey: null });
+    const note = await createOffline();
+
+    await useNoteStore.getState().fetchNotes();
+    expect(useNoteStore.getState().visibleNoteIds).toContain(note.id);
+    await useNoteStore.getState().fetchNotes("t1");
+    expect(useNoteStore.getState().visibleNoteIds).toContain(note.id);
+    await useNoteStore.getState().fetchNotes("t2");
+    expect(useNoteStore.getState().visibleNoteIds).not.toContain(note.id);
+  });
+
+  it("deleting after an upload whose answer was lost also deletes it on the server", async () => {
+    const note = await createOffline();
+    online = true;
+    handler = (c) => {
+      if (c.method === "POST") {
+        created.set(String(c.body!.id), { ...c.body, version: 1 });
+        throw new TypeError("Failed to fetch");
+      }
+      return undefined;
+    };
+    await useNoteStore.getState().syncDrafts();
+    handler = () => undefined;
+
+    await useNoteStore.getState().deleteNote(note.id);
+
+    expect(writes().some((c) => c.method === "DELETE" && c.url === `/api/notes/${note.id}`)).toBe(true);
+    expect(stored()).toEqual({});
+  });
+
+  it("if the server cannot be reached then, the delete is sent later", async () => {
+    const note = await createOffline();
+    online = true;
+    handler = (c) => {
+      if (c.method === "POST") throw new TypeError("Failed to fetch");
+      return undefined;
+    };
+    await useNoteStore.getState().syncDrafts();
+    online = false;
+    await useNoteStore.getState().deleteNote(note.id);
+    expect(useNoteStore.getState().notes.some((n) => n.id === note.id)).toBe(false);
+
+    online = true;
+    handler = () => undefined;
+    await useNoteStore.getState().syncDrafts();
+
+    expect(writes().filter((c) => c.method === "DELETE" && c.url === `/api/notes/${note.id}`).length).toBeGreaterThan(0);
+    expect(writes().some((c) => c.method === "POST" && calls.indexOf(c) > calls.findIndex((d) => d.method === "DELETE"))).toBe(false);
+    expect(stored()).toEqual({});
+  });
+
+  it("checks the current spaces before moving a note whose space looks gone", async () => {
+    const note = await createOffline("Huérfana", "t2");
+    // The saved spaces still list t2, but it was deleted on the server.
+    online = true;
+    handler = (c) => {
+      if (c.method === "POST" && c.body!.tabId === "t2") return { status: 400, body: { errors: ["Tab not found."] } };
+      if (c.method === "GET" && c.url === "/api/tabs") return { status: 200, body: [{ id: "t1", name: "General", noteCount: 0 }] };
+      return undefined;
+    };
+
+    await useNoteStore.getState().syncDrafts();
+
+    expect(stored()).toEqual({});
+    expect(useNoteStore.getState().notes.find((n) => n.id === note.id)!.tabId).toBe("t1");
+  });
 });

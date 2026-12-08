@@ -27,6 +27,13 @@ export interface NoteDraft {
   baseVersion?: number;
   /** Set while the note was created on this device and not uploaded yet. */
   pendingCreate?: PendingCreate;
+  /**
+   * A note deleted on this device whose earlier upload may have reached the
+   * server: the delete is sent there once it can be reached.
+   */
+  pendingDelete?: boolean;
+  /** User the draft belongs to; drafts of another account are never sent or shown. */
+  ownerId?: string;
   savedAt: string;
 }
 
@@ -68,7 +75,13 @@ export function saveDraft(noteId: string, draft: DraftInput): Promise<void> {
     const drafts = await readDrafts();
     const { pendingCreate, ...rest } = draft;
     const pending = pendingCreate === undefined ? drafts[noteId]?.pendingCreate : (pendingCreate ?? undefined);
-    drafts[noteId] = { ...rest, ...(pending ? { pendingCreate: pending } : {}), savedAt: new Date().toISOString() };
+    const ownerId = rest.ownerId ?? drafts[noteId]?.ownerId;
+    drafts[noteId] = {
+      ...rest,
+      ...(ownerId ? { ownerId } : {}),
+      ...(pending ? { pendingCreate: pending } : {}),
+      savedAt: new Date().toISOString(),
+    };
     await writeDrafts(drafts);
   });
 }

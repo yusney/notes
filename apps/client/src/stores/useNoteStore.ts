@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { Note, Tab } from "../types";
 import { apiClient, ApiClientError, NetworkError } from "../api/client";
-import { deleteDraft, loadDraft, loadDrafts, saveDraft, type NoteDraft } from "../lib/noteDrafts";
+import { deleteDraft, loadDraft, loadDrafts, saveDraft, type DraftInput, type NoteDraft } from "../lib/noteDrafts";
 import { newNoteId } from "../lib/newId";
 import { useConnectivityStore } from "./useConnectivityStore";
 import type { OfflineCache } from "../lib/offlineCache";
@@ -306,6 +306,25 @@ const KEPT_ON_DEVICE = Symbol("kept-on-device");
 // again once the current one ends, so that edit is not left behind.
 let syncRequested = false;
 
+// Notes created on this device whose upload was tried: the server may have
+// them even if no answer came back, so deleting one must reach the server.
+const uploadTried = new Set<string>();
+
+/** Saves a draft as belonging to the signed-in user. */
+function keepDraft(get: () => NoteStore, id: string, draft: DraftInput): Promise<void> {
+  return saveDraft(id, { ...draft, ownerId: draft.ownerId ?? get().offlineOwner ?? undefined });
+}
+
+/**
+ * Whether a draft belongs to the signed-in user. Drafts survive a session
+ * that expires; another account signing in on the device must never see or
+ * send them. Drafts from older app versions have no owner.
+ */
+function isMine(get: () => NoteStore, draft: NoteDraft): boolean {
+  const owner = get().offlineOwner;
+  return !draft.ownerId || !owner || draft.ownerId === owner;
+}
+
 /** No answer, or the server failed: worth keeping the change and retrying. */
 function isUnreachable(err: unknown): boolean {
   return err instanceof NetworkError || (err instanceof ApiClientError && err.statusCode >= 500);
@@ -331,13 +350,16 @@ async function uploadCreate(
     });
   let tabId = draft.pendingCreate!.tabId;
   let response: NoteCreatedResponse;
+  uploadTried.add(id);
   try {
     response = await post(tabId);
   } catch (err) {
+    if (!(err instanceof ApiClientError && err.statusCode === 400)) throw err;
+    // The saved spaces may be out of date: check the current ones before
+    // deciding the note's space is gone.
+    if (get().tabs.some((t) => t.id === tabId)) await get().fetchTabs();
     const fallback = get().tabs.find((t) => t.id !== tabId)?.id;
-    if (!(err instanceof ApiClientError && err.statusCode === 400) || get().tabs.some((t) => t.id === tabId) || !fallback) {
-      throw err;
-    }
+    if (get().tabs.some((t) => t.id === tabId) || !fallback) throw err;
     tabId = fallback;
     response = await post(tabId);
   }
@@ -389,8 +411,13 @@ function offlineList(s: NoteStore, tabId: string | undefined): Partial<NoteStore
   const pool: Record<string, Note> = { ...s.offlineNotes };
   for (const n of s.notes) pool[n.id] ??= n;
   const key = tabId ?? "all";
-  const ids = (s.offlineLists[key] ?? Object.values(pool).filter((n) => !tabId || n.tabId === tabId).map((n) => n.id))
+  const saved = (s.offlineLists[key] ?? Object.values(pool).filter((n) => !tabId || n.tabId === tabId).map((n) => n.id))
     .filter((id) => id in pool);
+  // Notes created on this device since the list was saved go first.
+  const pending = Object.values(s.unsyncedNotes)
+    .filter((n) => (!tabId || n.tabId === tabId) && !saved.includes(n.id));
+  for (const n of pending) pool[n.id] = n;
+  const ids = [...pending.map((n) => n.id), ...saved];
   return {
     notes: Object.values(pool),
     visibleNoteIds: ids,
@@ -449,7 +476,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     const drafts = await loadDrafts().catch(() => ({}) as Awaited<ReturnType<typeof loadDrafts>>);
     const offlineNotes: Record<string, Note> = {};
     for (const [id, cached] of Object.entries(cache.notes)) {
-      const draft = drafts[id];
+      const draft = drafts[id] && isMine(get, drafts[id]) && !drafts[id].pendingDelete ? drafts[id] : undefined;
       // A pending draft is newer than the copy: show what was typed.
       offlineNotes[id] = draft ? { ...cached, title: draft.title, content: draft.content } : cached;
     }
@@ -468,7 +495,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     const drafts = await loadDrafts().catch(() => ({}) as Awaited<ReturnType<typeof loadDrafts>>);
     const pending: Record<string, Note> = {};
     for (const [id, draft] of Object.entries(drafts)) {
-      if (draft.pendingCreate) {
+      if (draft.pendingCreate && !draft.pendingDelete && isMine(get, draft)) {
         pending[id] = localNote(id, { ...draft, tabId: draft.pendingCreate.tabId }, draft.pendingCreate.createdAt);
       }
     }
@@ -664,7 +691,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
       // Without network: the note lives on the device (in the vault, so
       // closing the app keeps it) until syncDrafts uploads it.
       note = localNote(id, data, createdAt);
-      await saveDraft(id, {
+      await keepDraft(get, id, {
         title: data.title, content: data.content, tagNames: [], pendingCreate: { tabId: data.tabId, createdAt },
       }).catch(() => {
         throw err;
@@ -722,7 +749,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
       if (get().unsyncedNotes[id]) {
         // Not on the server yet: keep the edit with the pending note; the
         // upload sends the latest text.
-        await saveDraft(id, payload);
+        await keepDraft(get, id, payload);
         set((s) => ({
           unsyncedNotes: { ...s.unsyncedNotes, [id]: { ...s.unsyncedNotes[id], title: payload.title, content: payload.content } },
           notes: s.notes.map((n) => (n.id === id ? { ...n, title: payload.title, content: payload.content } : n)),
@@ -739,7 +766,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         set((s) => ({ conflicts: { ...s.conflicts, [id]: { ...open, mine: payload } } }));
         // On the device too: closing the app now must not lose the edit. With
         // its outdated base version, syncDrafts turns it into a copy later.
-        await saveDraft(id, { ...payload, baseVersion: open.base }).catch(() => undefined);
+        await keepDraft(get, id, { ...payload, baseVersion: open.base }).catch(() => undefined);
         throw new NoteConflictError(id);
       }
       // Read at run time: an earlier queued save may have moved it.
@@ -751,13 +778,13 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         const theirs = conflictCurrent(err);
         if (theirs) {
           set((s) => ({ conflicts: { ...s.conflicts, [id]: { mine: payload, theirs, base: baseVersion } } }));
-          await saveDraft(id, { ...payload, baseVersion }).catch(() => undefined);
+          await keepDraft(get, id, { ...payload, baseVersion }).catch(() => undefined);
           throw new NoteConflictError(id);
         }
         // Keep the text on the device so closing the app does not lose it;
         // syncDrafts retries later. Best effort: a vault failure must not
         // hide the original save error.
-        await saveDraft(id, { ...payload, baseVersion }).catch(() => undefined);
+        await keepDraft(get, id, { ...payload, baseVersion }).catch(() => undefined);
         // Until it reaches the API, the note shows the unsaved text, here
         // and in the offline copy.
         set((s) => ({
@@ -842,6 +869,20 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     // the note is deleted on the server like any other.
     const onDeviceOnly = await runForNote(id, async () => {
       if (!get().unsyncedNotes[id]) return false;
+      if (uploadTried.has(id)) {
+        // An upload whose answer was lost may have created it: delete it
+        // there too, now or (without network) at the next sync.
+        try {
+          await apiClient.delete(`/api/notes/${id}`);
+        } catch (err) {
+          if (!(err instanceof ApiClientError && err.statusCode === 404)) {
+            if (!isUnreachable(err)) throw err;
+            await keepDraft(get, id, { title: "", content: "", tagNames: [], pendingCreate: null, pendingDelete: true });
+            return true;
+          }
+        }
+        uploadTried.delete(id);
+      }
       await deleteDraft(id);
       return true;
     });
@@ -913,8 +954,20 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
               // may have replaced or removed the draft.
               let draft = await loadDraft(id);
               if (!draft) return false;
+              // Left by another account whose session expired: not ours to send.
+              if (!isMine(get, draft)) return false;
               // The editor is showing this conflict: the user decides there.
               if (get().conflicts[id]) return false;
+              if (draft.pendingDelete) {
+                try {
+                  await apiClient.delete(`/api/notes/${id}`);
+                } catch (err) {
+                  if (!(err instanceof ApiClientError && err.statusCode === 404)) return false;
+                }
+                uploadTried.delete(id);
+                await deleteDraft(id).catch(() => undefined);
+                return true;
+              }
               if (draft.pendingCreate) {
                 // Created without network: upload it with its device id.
                 const sent = draft;
@@ -940,7 +993,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
                 // lost): send the text as an edit of that first version, so a
                 // change made elsewhere since becomes a copy, not overwritten.
                 draft = { ...sent, pendingCreate: undefined, baseVersion: 1 };
-                await saveDraft(id, { ...draft, pendingCreate: null }).catch(() => undefined);
+                await keepDraft(get, id, { ...draft, pendingCreate: null }).catch(() => undefined);
               }
               let response: { version?: number } | null;
               try {
