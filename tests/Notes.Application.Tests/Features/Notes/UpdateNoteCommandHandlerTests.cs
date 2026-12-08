@@ -11,7 +11,11 @@ public class UpdateNoteCommandHandlerTests
     private readonly ITagRepository _tagRepo = Substitute.For<ITagRepository>();
     private readonly IUnitOfWork _uow = Substitute.For<IUnitOfWork>();
 
-    private UpdateNoteCommandHandler CreateHandler() => new(_noteRepo, _tagRepo, _uow);
+    private UpdateNoteCommandHandler CreateHandler()
+    {
+        _uow.TrySaveChangesAsync(Arg.Any<CancellationToken>()).Returns(true);
+        return new(_noteRepo, _tagRepo, _uow);
+    }
 
     [Fact]
     public async Task Handle_ValidOwner_UpdatesNoteAndReturnsSuccess()
@@ -30,7 +34,58 @@ public class UpdateNoteCommandHandlerTests
         Assert.Equal("New content", note.Content);
 
         await _noteRepo.Received(1).UpdateAsync(note, Arg.Any<CancellationToken>());
-        await _uow.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _uow.Received(1).TrySaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_FromTheCurrentVersion_SavesAndReturnsTheNextVersion()
+    {
+        var userId = Guid.NewGuid();
+        var note = new Note(Guid.NewGuid(), userId, Guid.NewGuid(), "T", "C", "en", DateTime.UtcNow);
+        _noteRepo.GetByIdAsync(note.Id).Returns(note);
+
+        var result = await CreateHandler().Handle(
+            new UpdateNoteCommand(note.Id, userId, "T2", "C2", BaseVersion: 1), CancellationToken.None);
+
+        Assert.Equal(UpdateNoteStatus.Updated, result.Status);
+        Assert.Equal(2, result.Version);
+    }
+
+    [Fact]
+    public async Task Handle_FromAnOldVersion_IsAConflict_WithTheStoredNote_AndSavesNothing()
+    {
+        var userId = Guid.NewGuid();
+        var note = new Note(Guid.NewGuid(), userId, Guid.NewGuid(), "T", "C", "en", DateTime.UtcNow);
+        note.Update("Otro", "Del otro"); // version 2
+        _noteRepo.GetByIdAsync(note.Id).Returns(note);
+
+        var result = await CreateHandler().Handle(
+            new UpdateNoteCommand(note.Id, userId, "Mío", "Mío", BaseVersion: 1), CancellationToken.None);
+
+        Assert.Equal(UpdateNoteStatus.Conflict, result.Status);
+        Assert.False(result.IsSuccess);
+        Assert.Equal("Otro", result.Current!.Title);
+        Assert.Equal(2, result.Current.Version);
+        Assert.Equal("Otro", note.Title);
+        await _uow.DidNotReceive().TrySaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_WhenAnotherSaveWinsTheRaceAtTheDatabase_IsAConflict_WithTheStoredNote()
+    {
+        var userId = Guid.NewGuid();
+        var note = new Note(Guid.NewGuid(), userId, Guid.NewGuid(), "T", "C", "en", DateTime.UtcNow);
+        var stored = new Note(note.Id, userId, note.TabId, "T", "C", "en", DateTime.UtcNow);
+        stored.Update("Ganador", "Del otro");
+        _noteRepo.GetByIdAsync(note.Id).Returns(note, stored);
+        var handler = CreateHandler();
+        _uow.TrySaveChangesAsync(Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await handler.Handle(
+            new UpdateNoteCommand(note.Id, userId, "Mío", "Mío", BaseVersion: 1), CancellationToken.None);
+
+        Assert.Equal(UpdateNoteStatus.Conflict, result.Status);
+        Assert.Equal("Ganador", result.Current!.Title);
     }
 
     [Fact]
@@ -45,7 +100,7 @@ public class UpdateNoteCommandHandlerTests
         Assert.False(result.IsSuccess);
         Assert.Contains("not found", result.Errors[0], StringComparison.OrdinalIgnoreCase);
 
-        await _uow.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _uow.DidNotReceive().TrySaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -64,6 +119,6 @@ public class UpdateNoteCommandHandlerTests
         Assert.False(result.IsSuccess);
         Assert.Contains("not found", result.Errors[0], StringComparison.OrdinalIgnoreCase);
 
-        await _uow.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _uow.DidNotReceive().TrySaveChangesAsync(Arg.Any<CancellationToken>());
     }
 }

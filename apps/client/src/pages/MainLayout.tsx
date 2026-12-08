@@ -56,6 +56,8 @@ export function MainLayout() {
     updateTab,
     createNote,
     updateNote,
+    conflicts,
+    resolveConflict,
     moveNoteToTab,
     toggleFavorite,
     exportNotes,
@@ -395,6 +397,8 @@ export function MainLayout() {
                   onSave={handleSaveNote}
                   onSaveAndExit={handleSaveAndExit}
                   onCancel={() => setIsEditing(false)}
+                  conflict={Boolean(conflicts?.[activeNote.id])}
+                  onResolveConflict={(keep) => resolveConflict(activeNote.id, keep)}
                 />
               ) : (
                 <div data-testid={`editor-${activeNote.id}`} className="h-full">

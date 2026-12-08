@@ -124,4 +124,18 @@ public class NoteEntityTests
         Assert.Throws<ArgumentException>(() =>
             new Note(NewId(), NewId(), NewId(), "Title", "Content", "", Now()));
     }
+
+    [Fact]
+    public void Version_StartsAt1_AndGoesUpOnEachUpdate_ButNotOnMoveOrFavorite()
+    {
+        var note = new Note(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "T", "C", "en", DateTime.UtcNow);
+        Assert.Equal(1, note.Version);
+
+        note.Update("T2", "C2");
+        note.Update("T3", "C3");
+        note.ChangeTab(Guid.NewGuid());
+        note.ToggleFavorite();
+
+        Assert.Equal(3, note.Version);
+    }
 }

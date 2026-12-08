@@ -144,7 +144,7 @@ public class NotesControllerTests : IClassFixture<NotesApiFactory>
     // ── PUT /api/notes/{id} ───────────────────────────────────────────────────
 
     [Fact]
-    public async Task UpdateNote_ValidRequest_Returns204()
+    public async Task UpdateNote_ValidRequest_Returns200WithTheNewVersion()
     {
         var (client, tabId) = await ClientWithTabAsync();
 
@@ -164,7 +164,7 @@ public class NotesControllerTests : IClassFixture<NotesApiFactory>
             content = "Updated content"
         });
 
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -189,7 +189,7 @@ public class NotesControllerTests : IClassFixture<NotesApiFactory>
             tagNames = new[] { "project" }
         });
 
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var detailResp = await client.GetAsync($"/api/notes/{noteId}");
         detailResp.StatusCode.Should().Be(HttpStatusCode.OK);

@@ -11,7 +11,11 @@ public class UpdateNoteWithTagsTests
     private readonly ITagRepository _tagRepo = Substitute.For<ITagRepository>();
     private readonly IUnitOfWork _uow = Substitute.For<IUnitOfWork>();
 
-    private UpdateNoteCommandHandler CreateHandler() => new(_noteRepo, _tagRepo, _uow);
+    private UpdateNoteCommandHandler CreateHandler()
+    {
+        _uow.TrySaveChangesAsync(Arg.Any<CancellationToken>()).Returns(true);
+        return new(_noteRepo, _tagRepo, _uow);
+    }
 
     private static Note MakeNote(Guid userId, Guid tabId) =>
         new Note(Guid.NewGuid(), userId, tabId, "Original", "Content", "en", DateTime.UtcNow);

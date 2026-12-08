@@ -17,6 +17,13 @@ public sealed class Note
     public string Language { get; private set; }
     public DateTime CreatedAt { get; }
     public DateTime? UpdatedAt { get; private set; }
+
+    /// <summary>
+    /// Content version: starts at 1 and goes up by one on every title or
+    /// content change. Clients send the version their edit is based on, so a
+    /// save made from an outdated copy is detected instead of overwriting.
+    /// </summary>
+    public int Version { get; private set; } = 1;
     public bool IsFavorite { get; private set; }
     public DateTime? FavoritedAt { get; private set; }
 
@@ -89,6 +96,7 @@ public sealed class Note
         Title = title;
         Content = content;
         UpdatedAt = DateTime.UtcNow;
+        Version++;
     }
 
     public void ChangeTab(Guid newTabId)

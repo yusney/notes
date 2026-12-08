@@ -1,4 +1,5 @@
 /* eslint-disable react-doctor/prefer-tag-over-role -- div[role=status] is correct ARIA live region; no native HTML equivalent */
+import { NoteConflictBanner } from "./NoteConflictBanner";
 import { useEffect, useReducer, useRef } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 // REQ-PERF-05 — lowlight CSS ships with the editor lazy chunk (was
@@ -202,6 +203,14 @@ interface NoteEditorProps {
    *     (REQ-EDIT-08).
    */
   variant?: "wide" | "mobile";
+  /**
+   * The note changed on another device and this device's edit was not saved.
+   * Shows the conflict banner; the store keeps later edits unsaved until
+   * `onResolveConflict` runs.
+   */
+  conflict?: boolean;
+  /** Resolves the conflict and returns the note now held in the store. */
+  onResolveConflict?: (keep: "mine" | "theirs") => Promise<Note | undefined | void>;
 }
 
 const EMPTY_TAGS: Tag[] = [];
@@ -226,7 +235,7 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
   }
 }
 
-export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAndExit, onCancel, variant = "wide" }: NoteEditorProps) {
+export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAndExit, onCancel, variant = "wide", conflict = false, onResolveConflict }: NoteEditorProps) {
   const isMobile = variant === "mobile";
   const [{ title, editorContent, tagNames }, dispatch] = useReducer(editorReducer, {
     title: note.title,
@@ -447,6 +456,20 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
     await navigator.clipboard.writeText(text);
   }
 
+  async function handleResolveConflict(keep: "mine" | "theirs") {
+    // Hand the latest edit to the store first (it is recorded, not saved,
+    // while the conflict is open) so the version kept or copied is current.
+    await onSave({ title, content: getCurrentContent(), tagNames }).catch(() => undefined);
+    const kept = await onResolveConflict?.(keep);
+    if (keep === "theirs" && kept) {
+      // Load the other version explicitly: the content-based resync below
+      // misses a version that differs only in its title or tags.
+      lastSyncedContentRef.current = kept.content;
+      dispatch({ type: "sync-note", note: kept });
+      editor?.commands.setContent(kept.content, { emitUpdate: false });
+    }
+  }
+
   async function handleManualSave() {
     isSavingManually.current = true;
     try {
@@ -467,7 +490,7 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
         <div className="shrink-0 flex items-center justify-between border-b border-border bg-surface-elevated/85 px-8 py-4 backdrop-blur">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.22em] text-text-secondary">Editor</p>
-            <SaveStatusIndicator status={status} />
+            {conflict ? null : <SaveStatusIndicator status={status} />}
           </div>
           <div className="flex gap-2">
             {onCancel && (
@@ -480,17 +503,21 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
                 Cancelar
               </button>
             )}
-            <button
-              type="button"
-              onClick={handleManualSave}
-              aria-label="Guardar nota"
-              className="bg-accent px-4 py-2 text-sm font-bold text-accent-text transition-colors hover:bg-accent-hover"
-            >
-              Guardar
-            </button>
+            {conflict ? null : (
+              <button
+                type="button"
+                onClick={handleManualSave}
+                aria-label="Guardar nota"
+                className="bg-accent px-4 py-2 text-sm font-bold text-accent-text transition-colors hover:bg-accent-hover"
+              >
+                Guardar
+              </button>
+            )}
           </div>
         </div>
       )}
+
+      {conflict && onResolveConflict ? <NoteConflictBanner onResolve={handleResolveConflict} /> : null}
 
       <div
         className={

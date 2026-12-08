@@ -26,6 +26,12 @@ export interface Note {
   tags: Tag[];
   isFavorite?: boolean;
   favoritedAt?: string | null;
+  /**
+   * Server version of `content`/`title` held here. Always kept together with
+   * the content it belongs to: saves send it so the API can reject an edit
+   * made from an outdated copy (see NoteConflictError).
+   */
+  version?: number;
 }
 
 export interface User {
