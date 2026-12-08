@@ -2,8 +2,9 @@
  * Local drafts (save failures must not lose text).
  *
  * When PUT /api/notes/:id fails, the note is kept as an encrypted draft in
- * the Tauri vault and pushed again later (app start, back online). The last
- * save wins: drafts overwrite the server copy without conflict checks.
+ * the Tauri vault and pushed again later (app start, back online). Drafts
+ * that conflict with a newer server copy are covered in
+ * useNoteStore.conflicts.test.ts.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { invoke } from "@tauri-apps/api/core";

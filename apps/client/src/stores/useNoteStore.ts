@@ -49,6 +49,7 @@ interface ApiNoteDto {
   tags?: ApiTagDto[];
   isFavorite?: boolean;
   favoritedAt?: string | null;
+  version?: number;
 }
 
 interface ApiPagedNotesResponse {
@@ -72,6 +73,10 @@ function normalizeNote(note: ApiNoteDto, fallback?: Note): Note {
     tabId: note.tabId,
     title: note.title,
     content: note.content ?? fallback?.content ?? "",
+    // The version belongs to the content it came with: a list item has no
+    // content, so it must not move the version of the content held here
+    // (an edit of that older content would then look current to the API).
+    version: note.content !== undefined ? note.version : (fallback?.version ?? note.version),
     createdAt: note.createdAt,
     updatedAt: note.updatedAt,
     tags: (note.tags ?? fallbackTags).map((tag) => ({
@@ -115,12 +120,51 @@ function toApiSortOrder(sortOrder: SortOrder): string {
   return sortOrder === SORT_ORDER.Asc ? "Asc" : "Desc";
 }
 
+/** What a note save sends: also what a conflict keeps as "mine". */
+export interface NoteEdit {
+  title: string;
+  content: string;
+  tagNames: string[];
+}
+
+/** A save the API rejected because the note changed on another device. */
+export interface NoteConflict {
+  /** The latest edit made on this device (not saved). */
+  mine: NoteEdit;
+  /** The note as stored on the server. */
+  theirs: Note;
+}
+
+/**
+ * Thrown by updateNote when the note changed elsewhere since this device
+ * loaded it, and while that conflict is unresolved. Nothing was saved; the
+ * edit is kept in `conflicts` until resolveConflict runs.
+ */
+export class NoteConflictError extends Error {
+  constructor(public readonly noteId: string) {
+    super("The note changed on another device.");
+    this.name = "NoteConflictError";
+  }
+}
+
+interface ApiConflictBody {
+  current?: ApiNoteDto;
+}
+
+function conflictCurrent(err: unknown): Note | null {
+  if (!(err instanceof ApiClientError) || err.statusCode !== 409) return null;
+  const current = (err.body as ApiConflictBody | undefined)?.current;
+  return current ? normalizeNote(current) : null;
+}
+
 interface NoteStore {
   tabs: Tab[];
   notes: Note[];
   visibleNoteIds: string[];
   activeTabId: string | null;
   activeNoteId: string | null;
+  /** Unresolved edit conflicts by note id (see NoteConflictError). */
+  conflicts: Record<string, NoteConflict>;
   searchQuery: string;
   selectedTagIds: string[];
   sortBy: SortBy;
@@ -149,9 +193,17 @@ interface NoteStore {
   fetchNote: (id: string) => Promise<Note>;
   updateNote: (id: string, data: Partial<Pick<Note, "title" | "content" | "tabId">> & { tagNames?: string[] }) => Promise<void>;
   /**
+   * Resolves a conflict without losing either version: "mine" saves this
+   * device's edit and keeps the other version as a copy titled
+   * "<title> (otra versión)"; "theirs" loads the other version and keeps this
+   * device's edit as a copy titled "<title> (mi versión)".
+   */
+  resolveConflict: (id: string, keep: "mine" | "theirs") => Promise<void>;
+  /**
    * Pushes notes whose save failed earlier (kept as encrypted local drafts)
-   * to the API. Runs at app start and when the connection comes back. The
-   * last save wins: no conflict check against the server copy.
+   * to the API. Runs at app start and when the connection comes back. A
+   * draft whose note changed elsewhere meanwhile is not forced over it: it
+   * becomes a copy titled "<title> (sin conexión)".
    */
   syncDrafts: () => Promise<number>;
   deleteNote: (id: string) => Promise<void>;
@@ -211,6 +263,26 @@ function runForNote<T>(noteId: string, task: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/**
+ * Creates a note holding one side of a conflict, next to the original and
+ * without opening it. Returns the created note.
+ */
+async function createCopy(
+  set: (fn: (s: NoteStore) => Partial<NoteStore>) => void,
+  data: { tabId: string; title: string; content: string; tagNames: string[] },
+): Promise<Note> {
+  const { id } = await apiClient.post<EntityCreatedResponse>("/api/notes", { ...data, language: "markdown" });
+  const note = await apiClient.get<ApiNoteDto>(`/api/notes/${id}`).then((dto) => normalizeNote(dto));
+  set((s) => ({
+    notes: [...s.notes.filter((n) => n.id !== note.id), note],
+    visibleNoteIds: [note.id, ...s.visibleNoteIds.filter((existingId) => existingId !== note.id)],
+    tabs: adjustTabCount(s.tabs, data.tabId, 1),
+    totalCount: s.totalCount + 1,
+    totalPages: Math.max(1, Math.ceil((s.totalCount + 1) / s.pageSize)),
+  }));
+  return note;
+}
+
 function adjustTabCount(tabs: Tab[], tabId: string | undefined, delta: number): Tab[] {
   if (!tabId) return tabs;
   return tabs.map((t) =>
@@ -224,6 +296,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
   visibleNoteIds: [],
   activeTabId: null,
   activeNoteId: null,
+  conflicts: {},
   searchQuery: "",
   selectedTagIds: [],
   sortBy: "creation",
@@ -406,27 +479,92 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
 
   updateNote: async (id, data) => {
     const current = get().notes.find((note) => note.id === id);
-    const payload = {
+    const payload: NoteEdit = {
       title: data.title ?? current?.title ?? "Nueva nota",
       content: data.content ?? current?.content ?? "",
       tagNames: data.tagNames ?? (current?.tags ?? []).map((t) => t.name),
     };
     // Queued per note with syncDrafts, so an older save that fails late can
     // never write a draft after a newer save already reached the API.
-    await runForNote(id, async () => {
+    const savedVersion = await runForNote(id, async () => {
+      const open = get().conflicts[id];
+      if (open) {
+        // Saving now would overwrite the other version: keep the latest
+        // edit with the conflict until the user resolves it.
+        set((s) => ({ conflicts: { ...s.conflicts, [id]: { ...open, mine: payload } } }));
+        throw new NoteConflictError(id);
+      }
+      // Read at run time: an earlier queued save may have moved it.
+      const baseVersion = get().notes.find((note) => note.id === id)?.version;
+      let response: { version?: number } | null;
       try {
-        await apiClient.put<null>(`/api/notes/${id}`, payload);
+        response = await apiClient.put<{ version?: number } | null>(`/api/notes/${id}`, { ...payload, baseVersion });
       } catch (err) {
+        const theirs = conflictCurrent(err);
+        if (theirs) {
+          set((s) => ({ conflicts: { ...s.conflicts, [id]: { mine: payload, theirs } } }));
+          throw new NoteConflictError(id);
+        }
         // Keep the text on the device so closing the app does not lose it;
         // syncDrafts retries later. Best effort: a vault failure must not
         // hide the original save error.
-        await saveDraft(id, payload).catch(() => undefined);
+        await saveDraft(id, { ...payload, baseVersion }).catch(() => undefined);
         throw err;
       }
       await deleteDraft(id).catch(() => undefined);
+      const version = response?.version;
+      if (version !== undefined) {
+        set((s) => ({
+          notes: s.notes.map((n) => (n.id === id ? { ...n, ...payload, tags: n.tags, version } : n)),
+        }));
+      }
+      return version;
     });
-    const updated = await apiClient.get<ApiNoteDto>(`/api/notes/${id}`).then(normalizeNote);
+    const updated = await apiClient.get<ApiNoteDto>(`/api/notes/${id}`).then((dto) => normalizeNote(dto));
+    // A later save of this device, or another device, may have moved the
+    // note meanwhile: only take the copy that matches this save.
+    if (savedVersion !== undefined && updated.version !== savedVersion) return;
     set((s) => ({ notes: s.notes.map((n) => (n.id === id ? { ...n, ...updated } : n)) }));
+  },
+
+  resolveConflict: async (id, keep) => {
+    await runForNote(id, async () => {
+      const conflict = get().conflicts[id];
+      if (!conflict) return;
+      const { mine, theirs } = conflict;
+      if (keep === "theirs") {
+        await createCopy(set, { tabId: theirs.tabId, title: `${mine.title} (mi versión)`, content: mine.content, tagNames: mine.tagNames });
+        set((s) => {
+          const { [id]: _resolved, ...conflicts } = s.conflicts;
+          return { conflicts, notes: s.notes.map((n) => (n.id === id ? { ...n, ...theirs } : n)) };
+        });
+        return;
+      }
+      // Copy the other version first: once mine is saved over it, the copy
+      // is the only place it remains.
+      await createCopy(set, {
+        tabId: theirs.tabId,
+        title: `${theirs.title} (otra versión)`,
+        content: theirs.content,
+        tagNames: theirs.tags.map((t) => t.name),
+      });
+      let response: { version?: number } | null;
+      try {
+        response = await apiClient.put<{ version?: number } | null>(`/api/notes/${id}`, { ...mine, baseVersion: theirs.version });
+      } catch (err) {
+        const newer = conflictCurrent(err);
+        // Changed again meanwhile: the conflict stays open with the newer version.
+        if (newer) set((s) => ({ conflicts: { ...s.conflicts, [id]: { mine, theirs: newer } } }));
+        throw err;
+      }
+      set((s) => {
+        const { [id]: _resolved, ...conflicts } = s.conflicts;
+        return {
+          conflicts,
+          notes: s.notes.map((n) => (n.id === id ? { ...n, ...theirs, ...mine, tags: n.tags, version: response?.version } : n)),
+        };
+      });
+    });
   },
 
   deleteNote: async (id) => {
@@ -495,8 +633,24 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
                 title: draft.title,
                 content: draft.content,
                 tagNames: draft.tagNames,
+                // Missing in drafts from older app versions: last save wins.
+                baseVersion: draft.baseVersion,
               });
             } catch (err) {
+              const theirs = conflictCurrent(err);
+              if (theirs) {
+                // The note changed elsewhere while this device was offline:
+                // keep the offline edit as a copy instead of overwriting.
+                await createCopy(set, {
+                  tabId: theirs.tabId,
+                  title: `${draft.title} (sin conexión)`,
+                  content: draft.content,
+                  tagNames: draft.tagNames,
+                });
+                await deleteDraft(id).catch(() => undefined);
+                set((s) => ({ notes: s.notes.map((n) => (n.id === id ? { ...n, ...theirs } : n)) }));
+                return true;
+              }
               // The note was deleted or is no longer the user's: retrying
               // would never succeed. Anything else (offline, 5xx, expired
               // session) keeps the draft for the next attempt.

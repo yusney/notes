@@ -15,6 +15,8 @@ export interface NoteDraft {
   title: string;
   content: string;
   tagNames: string[];
+  /** Version of the note the draft was edited from. Missing in drafts from older app versions. */
+  baseVersion?: number;
   savedAt: string;
 }
 

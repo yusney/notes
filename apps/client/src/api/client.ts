@@ -1,7 +1,9 @@
 export class ApiClientError extends Error {
   constructor(
     message: string,
-    public readonly statusCode: number
+    public readonly statusCode: number,
+    /** Parsed JSON error body, when the response had one. */
+    public readonly body?: unknown
   ) {
     super(message);
     this.name = "ApiClientError";
@@ -57,13 +59,14 @@ async function request<T>(
     }
 
     let message = "Request failed";
+    let errorBody: unknown;
     try {
-      const errorBody = await response.json();
-      message = errorBody.message ?? message;
+      errorBody = await response.json();
+      message = (errorBody as { message?: string } | null)?.message ?? message;
     } catch {
       // ignore parse error
     }
-    throw new ApiClientError(message, response.status);
+    throw new ApiClientError(message, response.status, errorBody);
   }
 
   if (response.status === 204) {
