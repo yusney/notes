@@ -11,6 +11,9 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
     {
         builder.ToTable("Users");
 
+        // Last number handed out in this user's change sequence.
+        builder.Property<long>(SyncColumns.SyncSeq);
+
         builder.HasKey(u => u.Id);
 
         builder.Property(u => u.Id)

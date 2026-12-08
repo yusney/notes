@@ -27,6 +27,11 @@ internal sealed class NoteConfiguration : IEntityTypeConfiguration<Note>
     {
         builder.ToTable("Notes");
 
+        // Number of the last change in the owner's change sequence (see
+        // ApplicationDbContext.StampChanges); devices sync from it.
+        builder.Property<long>(SyncColumns.ChangeSeq);
+        builder.HasIndex("UserId", SyncColumns.ChangeSeq);
+
         builder.HasKey(n => n.Id);
 
         builder.Property(n => n.Id)
