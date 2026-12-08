@@ -43,6 +43,10 @@ export ANDROID_HOME="$HOME/Android/Sdk"     # Linux
 # export ANDROID_HOME="$HOME/Library/Android/sdk"   # macOS
 export NDK_HOME="$ANDROID_HOME/ndk/26.1.10909125"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
+# The local notes database (SQLCipher) builds OpenSSL from source, which looks
+# for a `<target>-ranlib` the NDK no longer ships: point it at llvm-ranlib.
+export TARGET_RANLIB="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib"   # Linux host
+# Gradle needs JDK 17 or 21 (a newer JDK such as 25 fails to configure).
 ```
 
 ### Dev (live-reload on a connected device / emulator)

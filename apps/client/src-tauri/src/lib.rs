@@ -5,6 +5,7 @@ use std::sync::{
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_stronghold::stronghold::Stronghold;
 
+mod local_db;
 mod oauth_loopback;
 mod vault;
 mod vault_key;
@@ -40,13 +41,52 @@ fn get_stronghold(app: &tauri::AppHandle) -> Result<&Stronghold, String> {
     // Per-install key from the OS secure store; no fallback key. If the
     // store is unavailable this errors, the token is not persisted and the
     // session lives in memory only.
-    let key = vault_key::obtain_vault_key(&vault_key::OsSecretStore)?;
+    let key = vault_key::obtain_vault_key(&vault_key::OsSecretStore::VAULT)?;
     let sh = vault::open_vault(&snapshot_path, &key)?;
     app.manage(sh);
     Ok(app
         .try_state::<Stronghold>()
         .ok_or_else(|| "failed to manage Stronghold".to_string())?
         .inner())
+}
+
+/// The encrypted local notes database, opened on first use. Its key lives in
+/// the OS secure store; with no secure store there is no local database.
+fn with_local_db<T>(
+    app: &tauri::AppHandle,
+    f: impl FnOnce(&rusqlite::Connection) -> Result<T, String>,
+) -> Result<T, String> {
+    struct LocalDb(std::sync::Mutex<rusqlite::Connection>);
+
+    static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if app.try_state::<LocalDb>().is_none() {
+        let _init = INIT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if app.try_state::<LocalDb>().is_none() {
+            let path = app
+                .path()
+                .app_local_data_dir()
+                .map_err(|e| format!("resolve app_local_data_dir: {e}"))?
+                .join("notes.db");
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("create data dir: {e}"))?;
+            }
+            let key = vault_key::obtain_vault_key(&vault_key::OsSecretStore::LOCAL_DB)?;
+            let conn = local_db::open(&path, &key.bytes, key.is_new)?;
+            app.manage(LocalDb(std::sync::Mutex::new(conn)));
+        }
+    }
+    let db = app.state::<LocalDb>();
+    let conn = db.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    f(&conn)
+}
+
+/// Opens the local database (creating it if needed) and returns its schema
+/// version. Lets the app check that the local database works on this device.
+#[tauri::command]
+async fn local_db_version(app: tauri::AppHandle) -> Result<i64, String> {
+    tauri::async_runtime::spawn_blocking(move || with_local_db(&app, local_db::schema_version))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Saves the refresh token in the encrypted Stronghold vault.
@@ -219,6 +259,7 @@ pub fn run() {
             save_offline_cache,
             load_offline_cache,
             delete_offline_cache,
+            local_db_version,
             hide_to_tray,
             exit_app,
             oauth_loopback::start_oauth_loopback
