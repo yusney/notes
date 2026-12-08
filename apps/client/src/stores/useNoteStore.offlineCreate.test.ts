@@ -319,4 +319,20 @@ describe("creating notes without network", () => {
     expect(stored()).toEqual({});
     expect(useNoteStore.getState().notes.find((n) => n.id === note.id)!.tabId).toBe("t1");
   });
+
+  it("a late autosave of a deleted note does not undo the pending delete", async () => {
+    const note = await createOffline();
+    online = true;
+    handler = (c) => {
+      if (c.method === "POST") throw new TypeError("Failed to fetch");
+      return undefined;
+    };
+    await useNoteStore.getState().syncDrafts();
+    online = false;
+    await useNoteStore.getState().deleteNote(note.id);
+
+    await useNoteStore.getState().updateNote(note.id, { title: "tarde", content: "x" }).catch(() => undefined);
+
+    expect(stored()[note.id]).toMatchObject({ pendingDelete: true });
+  });
 });

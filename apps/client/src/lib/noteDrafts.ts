@@ -73,6 +73,9 @@ async function writeDrafts(drafts: NoteDrafts): Promise<void> {
 export function saveDraft(noteId: string, draft: DraftInput): Promise<void> {
   return enqueue(async () => {
     const drafts = await readDrafts();
+    // A note deleted on this device waits only for its delete: a late save
+    // of it must not turn the delete back into an edit.
+    if (drafts[noteId]?.pendingDelete && !draft.pendingDelete) return;
     const { pendingCreate, ...rest } = draft;
     const pending = pendingCreate === undefined ? drafts[noteId]?.pendingCreate : (pendingCreate ?? undefined);
     const ownerId = rest.ownerId ?? drafts[noteId]?.ownerId;
