@@ -26,6 +26,9 @@ public sealed class NoteRepository : INoteRepository
     public Task<Note?> GetByIdAsync(Guid id, CancellationToken ct = default)
         => _db.Notes.Include(n => n.Tags).FirstOrDefaultAsync(n => n.Id == id, ct);
 
+    public Task<Note?> GetByIdIncludingTrashedAsync(Guid id, CancellationToken ct = default)
+        => _db.Notes.IgnoreQueryFilters().FirstOrDefaultAsync(n => n.Id == id, ct);
+
     public Task<List<Note>> SearchAsync(
         Guid userId, string query, int skip, int take,
         Guid? tabId = null, List<Guid>? tagIds = null,

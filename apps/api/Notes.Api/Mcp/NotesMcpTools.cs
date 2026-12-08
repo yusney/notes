@@ -99,7 +99,7 @@ public sealed class NotesMcpTools
             new CreateNoteCommand(userId, tab.Id, title?.Trim() ?? "", NoteText.ToHtml(content ?? ""), "en"), ct);
         if (!result.IsSuccess) throw new McpException(string.Join(" ", result.Errors));
 
-        return new CreatedNoteResult(result.Value, title!.Trim(), tab.Name);
+        return new CreatedNoteResult(result.Value!.Id, title!.Trim(), tab.Name);
     }
 
     private async Task<List<TabDto>> TabsAsync(Guid userId, CancellationToken ct)

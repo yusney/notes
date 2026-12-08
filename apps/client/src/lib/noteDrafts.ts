@@ -8,17 +8,46 @@ import { invoke } from "@tauri-apps/api/core";
  * vault entry. Drafts are written only when a save fails and removed once a
  * save succeeds, so normal typing never rewrites the vault.
  *
+ * A note created without network is kept the same way, marked with
+ * `pendingCreate`: it does not exist on the server yet.
+ *
  * Outside Tauri (plain browser dev) the vault commands are unavailable:
  * reads return no drafts and writes reject.
  */
+export interface PendingCreate {
+  tabId: string;
+  createdAt: string;
+}
+
 export interface NoteDraft {
   title: string;
   content: string;
   tagNames: string[];
   /** Version of the note the draft was edited from. Missing in drafts from older app versions. */
   baseVersion?: number;
+  /** Set while the note was created on this device and not uploaded yet. */
+  pendingCreate?: PendingCreate;
+  /**
+   * A note deleted on this device whose earlier upload may have reached the
+   * server: the delete is sent there once it can be reached.
+   */
+  pendingDelete?: boolean;
+  /** User the draft belongs to; drafts of another account are never sent or shown. */
+  ownerId?: string;
+  /**
+   * The note was uploaded from this device but the answer was lost: if it
+   * is gone from the server by the time the edit is sent, the text is kept
+   * as a new copy instead of being dropped.
+   */
+  recoverAsCopy?: boolean;
   savedAt: string;
 }
+
+/**
+ * What a caller saves. `pendingCreate` left out keeps the stored one (an
+ * edit of a note not uploaded yet stays pending); `null` removes it.
+ */
+export type DraftInput = Omit<NoteDraft, "savedAt" | "pendingCreate"> & { pendingCreate?: PendingCreate | null };
 
 export type NoteDrafts = Record<string, NoteDraft>;
 
@@ -47,10 +76,23 @@ async function writeDrafts(drafts: NoteDrafts): Promise<void> {
   await invoke("save_note_drafts", { drafts: JSON.stringify(drafts) });
 }
 
-export function saveDraft(noteId: string, draft: Omit<NoteDraft, "savedAt">): Promise<void> {
+export function saveDraft(noteId: string, draft: DraftInput): Promise<void> {
   return enqueue(async () => {
     const drafts = await readDrafts();
-    drafts[noteId] = { ...draft, savedAt: new Date().toISOString() };
+    // A note deleted on this device waits only for its delete: a late save
+    // of it must not turn the delete back into an edit.
+    if (drafts[noteId]?.pendingDelete && !draft.pendingDelete) return;
+    const { pendingCreate, ...rest } = draft;
+    const pending = pendingCreate === undefined ? drafts[noteId]?.pendingCreate : (pendingCreate ?? undefined);
+    const ownerId = rest.ownerId ?? drafts[noteId]?.ownerId;
+    const recoverAsCopy = rest.recoverAsCopy ?? drafts[noteId]?.recoverAsCopy;
+    drafts[noteId] = {
+      ...rest,
+      ...(ownerId ? { ownerId } : {}),
+      ...(recoverAsCopy ? { recoverAsCopy } : {}),
+      ...(pending ? { pendingCreate: pending } : {}),
+      savedAt: new Date().toISOString(),
+    };
     await writeDrafts(drafts);
   });
 }

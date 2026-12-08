@@ -26,7 +26,8 @@ public class CreateNoteCommandHandlerTests
         var result = await CreateHandler().Handle(cmd, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        Assert.NotEqual(Guid.Empty, result.Value);
+        Assert.NotEqual(Guid.Empty, result.Value!.Id);
+        Assert.True(result.Value.Created);
 
         await _noteRepo.Received(1).AddAsync(
             Arg.Is<Note>(n => n.Title == "My Note" && n.UserId == userId && n.TabId == tabId),

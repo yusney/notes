@@ -1,8 +1,9 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MainLayout } from "./MainLayout";
 import { useAuthStore } from "../stores/useAuthStore";
+import { useNoteStore } from "../stores/useNoteStore";
 
 /**
  * Mock matchMedia for responsive-layout tests. Tailwind v4 emits
@@ -39,6 +40,7 @@ vi.mock("../stores/useNoteStore", () => {
     activeNoteId: null,
     fetchTabs: vi.fn(),
     syncDrafts: vi.fn().mockResolvedValue(0),
+    restorePending: vi.fn().mockResolvedValue(undefined),
     fetchNotes: vi.fn(),
     createTab: vi.fn(),
     createNote: vi.fn(),
@@ -119,6 +121,18 @@ describe("MainLayout", () => {
   // PR2 — REQ-LAY-02: FAB removed from the layout (the "+" action moves
   // to the BottomNav "Nueva" tab). We assert the FAB is GONE so the
   // muscle-memory regression of re-adding it would be caught here.
+  it("brings back notes created without network before loading the list", async () => {
+    const notes = useNoteStore.getState() as unknown as { restorePending: ReturnType<typeof vi.fn>; fetchNotes: ReturnType<typeof vi.fn> };
+    notes.restorePending.mockClear();
+
+    render(<MemoryRouter><MainLayout /></MemoryRouter>);
+
+    await waitFor(() => expect(notes.restorePending).toHaveBeenCalled());
+    await waitFor(() => expect(notes.fetchNotes).toHaveBeenCalled());
+    const fetches = notes.fetchNotes.mock.invocationCallOrder;
+    expect(notes.restorePending.mock.invocationCallOrder[0]).toBeLessThan(fetches[fetches.length - 1]);
+  });
+
   it("does NOT render the floating-action-button (FAB) — removed in PR2", () => {
     render(<MemoryRouter><MainLayout /></MemoryRouter>);
     expect(screen.queryByRole("button", { name: /crear nota|new note/i })).not.toBeInTheDocument();
