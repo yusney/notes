@@ -34,6 +34,12 @@ export interface NoteDraft {
   pendingDelete?: boolean;
   /** User the draft belongs to; drafts of another account are never sent or shown. */
   ownerId?: string;
+  /**
+   * The note was uploaded from this device but the answer was lost: if it
+   * is gone from the server by the time the edit is sent, the text is kept
+   * as a new copy instead of being dropped.
+   */
+  recoverAsCopy?: boolean;
   savedAt: string;
 }
 
@@ -79,9 +85,11 @@ export function saveDraft(noteId: string, draft: DraftInput): Promise<void> {
     const { pendingCreate, ...rest } = draft;
     const pending = pendingCreate === undefined ? drafts[noteId]?.pendingCreate : (pendingCreate ?? undefined);
     const ownerId = rest.ownerId ?? drafts[noteId]?.ownerId;
+    const recoverAsCopy = rest.recoverAsCopy ?? drafts[noteId]?.recoverAsCopy;
     drafts[noteId] = {
       ...rest,
       ...(ownerId ? { ownerId } : {}),
+      ...(recoverAsCopy ? { recoverAsCopy } : {}),
       ...(pending ? { pendingCreate: pending } : {}),
       savedAt: new Date().toISOString(),
     };

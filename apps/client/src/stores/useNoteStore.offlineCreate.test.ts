@@ -195,19 +195,39 @@ describe("creating notes without network", () => {
     expect(useNoteStore.getState().unsyncedNotes[note.id]).toBeDefined();
   });
 
-  it("deleting a note that never reached the server removes it on the device only", async () => {
+  it("deleting a pending note offline removes it on the device and deletes it on the server later", async () => {
     const note = await createOffline();
     calls = [];
 
     await useNoteStore.getState().deleteNote(note.id);
 
     expect(calls).toEqual([]);
-    expect(stored()).toEqual({});
     const s = useNoteStore.getState();
     expect(s.notes.some((n) => n.id === note.id)).toBe(false);
     expect(s.visibleNoteIds).not.toContain(note.id);
     expect(s.unsyncedNotes).toEqual({});
     expect(s.tabs.find((t) => t.id === "t1")!.noteCount).toBe(0);
+    // Its create may have reached the server before the answer was lost.
+    expect(stored()[note.id]).toMatchObject({ pendingDelete: true });
+
+    online = true;
+    handler = (c) => (c.method === "DELETE" ? { status: 404, body: {} } : undefined);
+    await useNoteStore.getState().syncDrafts();
+
+    expect(writes().map((c) => c.method)).toEqual(["DELETE"]);
+    expect(stored()).toEqual({});
+  });
+
+  it("deleting a note whose create got a server error also deletes it on the server", async () => {
+    online = true;
+    handler = (c) => (c.method === "POST" ? { status: 503 } : undefined);
+    const note = await useNoteStore.getState().createNote({ title: "Nueva nota", content: "", tabId: "t1" });
+    handler = () => undefined;
+
+    await useNoteStore.getState().deleteNote(note.id);
+
+    expect(writes().some((c) => c.method === "DELETE" && c.url === `/api/notes/${note.id}`)).toBe(true);
+    expect(stored()).toEqual({});
   });
 
   it("a list loaded before the upload still shows the pending note", async () => {
@@ -278,6 +298,7 @@ describe("creating notes without network", () => {
     handler = () => undefined;
 
     await useNoteStore.getState().deleteNote(note.id);
+    await useNoteStore.getState().syncDrafts();
 
     expect(writes().some((c) => c.method === "DELETE" && c.url === `/api/notes/${note.id}`)).toBe(true);
     expect(stored()).toEqual({});
@@ -334,5 +355,61 @@ describe("creating notes without network", () => {
     await useNoteStore.getState().updateNote(note.id, { title: "tarde", content: "x" }).catch(() => undefined);
 
     expect(stored()[note.id]).toMatchObject({ pendingDelete: true });
+  });
+
+  it("before the account is known, drafts of an account are not sent", async () => {
+    vault = JSON.stringify({ n9: { title: "de A", content: "x", tagNames: [], baseVersion: 1, ownerId: "userA", savedAt: "" } });
+    useNoteStore.setState({ offlineOwner: null });
+    online = true;
+
+    await useNoteStore.getState().syncDrafts();
+
+    expect(writes()).toEqual([]);
+    expect(stored().n9).toBeDefined();
+  });
+
+  it("if the note was trashed elsewhere after a lost upload answer, the offline text becomes a copy", async () => {
+    const note = await createOffline();
+    await useNoteStore.getState().updateNote(note.id, { title: "Lista", content: "<p>leche</p>" });
+    online = true;
+    handler = (c) => {
+      if (c.method === "POST" && c.body!.id === note.id) return { status: 200, body: { id: note.id, version: 1, created: false } };
+      if (c.method === "PUT") return { status: 404, body: {} };
+      return undefined;
+    };
+
+    await useNoteStore.getState().syncDrafts();
+
+    const copy = writes().find((c) => c.method === "POST" && c.body!.id !== note.id);
+    expect(copy?.body).toMatchObject({ title: "Lista (sin conexión)", content: "<p>leche</p>", tabId: "t1" });
+    expect(stored()).toEqual({});
+    expect(useNoteStore.getState().notes.some((n) => n.id === note.id)).toBe(false);
+  });
+
+  it("space counts keep notes not uploaded yet after reloading the spaces", async () => {
+    await createOffline();
+    online = true;
+    handler = (c) => (c.url === "/api/tabs" ? { status: 200, body: [{ id: "t1", name: "General", noteCount: 5 }] } : undefined);
+
+    await useNoteStore.getState().fetchTabs();
+
+    expect(useNoteStore.getState().tabs.find((t) => t.id === "t1")!.noteCount).toBe(6);
+  });
+
+  it("checking the spaces during a background upload shows no loading or error", async () => {
+    await createOffline("Huérfana", "t2");
+    online = true;
+    handler = (c) => {
+      if (c.method === "POST" && c.body!.tabId === "t2") return { status: 400, body: { errors: ["Tab not found."] } };
+      if (c.url === "/api/tabs") return { status: 500 };
+      return undefined;
+    };
+    const seen: Array<{ isLoading: boolean; error: string | null }> = [];
+    const stop = useNoteStore.subscribe((st) => seen.push({ isLoading: st.isLoading, error: st.error }));
+
+    await useNoteStore.getState().syncDrafts();
+    stop();
+
+    expect(seen.some((x) => x.isLoading || x.error)).toBe(false);
   });
 });

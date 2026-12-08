@@ -306,10 +306,6 @@ const KEPT_ON_DEVICE = Symbol("kept-on-device");
 // again once the current one ends, so that edit is not left behind.
 let syncRequested = false;
 
-// Notes created on this device whose upload was tried: the server may have
-// them even if no answer came back, so deleting one must reach the server.
-const uploadTried = new Set<string>();
-
 /** Saves a draft as belonging to the signed-in user. */
 function keepDraft(get: () => NoteStore, id: string, draft: DraftInput): Promise<void> {
   return saveDraft(id, { ...draft, ownerId: draft.ownerId ?? get().offlineOwner ?? undefined });
@@ -321,8 +317,10 @@ function keepDraft(get: () => NoteStore, id: string, draft: DraftInput): Promise
  * send them. Drafts from older app versions have no owner.
  */
 function isMine(get: () => NoteStore, draft: NoteDraft): boolean {
+  if (!draft.ownerId) return true;
+  // Until the signed-in account is known, no account's draft is sent.
   const owner = get().offlineOwner;
-  return !draft.ownerId || !owner || draft.ownerId === owner;
+  return owner !== null && draft.ownerId === owner;
 }
 
 /** No answer, or the server failed: worth keeping the change and retrying. */
@@ -350,16 +348,16 @@ async function uploadCreate(
     });
   let tabId = draft.pendingCreate!.tabId;
   let response: NoteCreatedResponse;
-  uploadTried.add(id);
   try {
     response = await post(tabId);
   } catch (err) {
     if (!(err instanceof ApiClientError && err.statusCode === 400)) throw err;
     // The saved spaces may be out of date: check the current ones before
-    // deciding the note's space is gone.
-    if (get().tabs.some((t) => t.id === tabId)) await get().fetchTabs();
-    const fallback = get().tabs.find((t) => t.id !== tabId)?.id;
-    if (get().tabs.some((t) => t.id === tabId) || !fallback) throw err;
+    // deciding the note's space is gone (quietly: this runs in the background).
+    let tabs = get().tabs;
+    if (tabs.some((t) => t.id === tabId)) tabs = await apiClient.get<Tab[]>("/api/tabs").catch(() => tabs);
+    const fallback = tabs.find((t) => t.id !== tabId)?.id;
+    if (tabs.some((t) => t.id === tabId) || !fallback) throw err;
     tabId = fallback;
     response = await post(tabId);
   }
@@ -476,7 +474,9 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     const drafts = await loadDrafts().catch(() => ({}) as Awaited<ReturnType<typeof loadDrafts>>);
     const offlineNotes: Record<string, Note> = {};
     for (const [id, cached] of Object.entries(cache.notes)) {
-      const draft = drafts[id] && isMine(get, drafts[id]) && !drafts[id].pendingDelete ? drafts[id] : undefined;
+      const found = drafts[id];
+      // The copy is this account's; so must be any draft laid over it.
+      const draft = found && (!found.ownerId || found.ownerId === cache.userId) && !found.pendingDelete ? found : undefined;
       // A pending draft is newer than the copy: show what was typed.
       offlineNotes[id] = draft ? { ...cached, title: draft.title, content: draft.content } : cached;
     }
@@ -526,7 +526,15 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const tabs = await apiClient.get<Tab[]>("/api/tabs");
-      set({ tabs, isLoading: false });
+      // The server does not count notes created here and not uploaded yet.
+      const pending = Object.values(get().unsyncedNotes);
+      set({
+        tabs: tabs.map((t) => {
+          const extra = pending.filter((n) => n.tabId === t.id).length;
+          return extra ? { ...t, noteCount: (t.noteCount ?? 0) + extra } : t;
+        }),
+        isLoading: false,
+      });
     } catch (err) {
       // Without network the saved spaces stay on screen.
       if (err instanceof NetworkError) set({ isLoading: false });
@@ -869,21 +877,22 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     // the note is deleted on the server like any other.
     const onDeviceOnly = await runForNote(id, async () => {
       if (!get().unsyncedNotes[id]) return false;
-      if (uploadTried.has(id)) {
-        // An upload whose answer was lost may have created it: delete it
-        // there too, now or (without network) at the next sync.
+      // Its create may have reached the server even though no answer came
+      // back: delete it there too, now or (without network) at the next sync.
+      if (!useConnectivityStore.getState().isOffline) {
         try {
           await apiClient.delete(`/api/notes/${id}`);
+          await deleteDraft(id);
+          return true;
         } catch (err) {
-          if (!(err instanceof ApiClientError && err.statusCode === 404)) {
-            if (!isUnreachable(err)) throw err;
-            await keepDraft(get, id, { title: "", content: "", tagNames: [], pendingCreate: null, pendingDelete: true });
+          if (err instanceof ApiClientError && err.statusCode === 404) {
+            await deleteDraft(id);
             return true;
           }
+          if (!isUnreachable(err)) throw err;
         }
-        uploadTried.delete(id);
       }
-      await deleteDraft(id);
+      await keepDraft(get, id, { title: "", content: "", tagNames: [], pendingCreate: null, pendingDelete: true });
       return true;
     });
     if (!onDeviceOnly) await apiClient.delete(`/api/notes/${id}`);
@@ -964,7 +973,6 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
                 } catch (err) {
                   if (!(err instanceof ApiClientError && err.statusCode === 404)) return false;
                 }
-                uploadTried.delete(id);
                 await deleteDraft(id).catch(() => undefined);
                 return true;
               }
@@ -981,18 +989,24 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
                 set((s) => ({
                   unsyncedNotes: Object.fromEntries(Object.entries(s.unsyncedNotes).filter(([key]) => key !== id)),
                   notes: s.notes.map((n) =>
-                    n.id === id ? { ...n, title: sent.title, content: sent.content, tabId: upload.tabId, version: 1 } : n,
+                    n.id === id
+                      ? { ...n, title: sent.title, content: sent.content, tabId: upload.tabId, version: upload.created ? upload.version : 1 }
+                      : n,
                   ),
                   tabs: from === upload.tabId ? s.tabs : adjustTabCount(adjustTabCount(s.tabs, from, -1), upload.tabId, 1),
                 }));
                 if (upload.created) {
-                  await deleteDraft(id).catch(() => undefined);
+                  // If the vault cannot drop the draft, at least it must not
+                  // be uploaded again as a new note.
+                  await deleteDraft(id).catch(() =>
+                    keepDraft(get, id, { ...sent, pendingCreate: null, baseVersion: upload.version }).catch(() => undefined),
+                  );
                   return true;
                 }
                 // An earlier upload already reached the server (its answer was
                 // lost): send the text as an edit of that first version, so a
                 // change made elsewhere since becomes a copy, not overwritten.
-                draft = { ...sent, pendingCreate: undefined, baseVersion: 1 };
+                draft = { ...sent, pendingCreate: undefined, baseVersion: 1, recoverAsCopy: true };
                 await keepDraft(get, id, { ...draft, pendingCreate: null }).catch(() => undefined);
               }
               let response: { version?: number } | null;
@@ -1017,6 +1031,24 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
                   });
                   await deleteDraft(id).catch(() => undefined);
                   set((s) => ({ notes: s.notes.map((n) => (n.id === id ? { ...n, ...theirs } : n)) }));
+                  return true;
+                }
+                if (draft.recoverAsCopy && err instanceof ApiClientError && err.statusCode === 404) {
+                  // Uploaded from here, then trashed or deleted elsewhere
+                  // before this edit arrived: keep the text as a new copy.
+                  const tabId = get().notes.find((n) => n.id === id)?.tabId ?? get().tabs[0]?.id;
+                  if (!tabId) return false;
+                  await createCopy(set, {
+                    tabId, title: `${draft.title} (sin conexión)`, content: draft.content, tagNames: draft.tagNames,
+                  });
+                  await deleteDraft(id).catch(() => undefined);
+                  set((s) => ({
+                    ...forgetOffline(s, id),
+                    notes: s.notes.filter((n) => n.id !== id),
+                    visibleNoteIds: s.visibleNoteIds.filter((visibleId) => visibleId !== id),
+                    activeNoteId: s.activeNoteId === id ? null : s.activeNoteId,
+                    tabs: adjustTabCount(s.tabs, tabId, -1),
+                  }));
                   return true;
                 }
                 // The note was deleted or is no longer the user's: retrying
