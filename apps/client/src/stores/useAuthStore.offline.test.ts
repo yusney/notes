@@ -53,6 +53,7 @@ beforeEach(() => {
       case "save_offline_cache": vault.cache = (args as { cache: string }).cache; return undefined;
       case "delete_offline_cache": vault.cache = null; return undefined;
       case "load_note_drafts": return vault.drafts;
+      case "local_clear_drafts": vault.drafts = null; return undefined;
       case "delete_note_drafts": vault.drafts = null; return undefined;
       default: return undefined;
     }

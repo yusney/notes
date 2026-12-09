@@ -4,6 +4,7 @@
  * version may be lost.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { draftCommand, skipVaultMove } from "../test/localDrafts";
 import { invoke } from "@tauri-apps/api/core";
 import { useNoteStore, NoteConflictError } from "./useNoteStore";
 import type { Note } from "../types";
@@ -68,6 +69,8 @@ function otherDeviceSaves(title: string, content: string) {
 }
 
 beforeEach(() => {
+  skipVaultMove();
+  useNoteStore.setState({ offlineOwner: "me" });
   nextId = 1;
   puts = [];
   vault = null;
@@ -77,6 +80,8 @@ beforeEach(() => {
   }]]);
   global.fetch = vi.fn(fakeFetch) as unknown as typeof fetch;
   vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+    const fromDb = draftCommand(cmd, args, { get: () => vault, set: (v) => { vault = v; } });
+    if (fromDb) return fromDb.value;
     if (cmd === "load_note_drafts") return vault;
     if (cmd === "save_note_drafts") {
       vault = (args as { drafts: string }).drafts;

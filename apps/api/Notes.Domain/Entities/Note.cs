@@ -105,18 +105,14 @@ public sealed class Note
         UpdatedAt = DateTime.UtcNow;
     }
 
-    public void ToggleFavorite()
+    public void ToggleFavorite() => SetFavorite(!IsFavorite);
+
+    /// <summary>Marks or unmarks the note; setting the current value changes nothing.</summary>
+    public void SetFavorite(bool isFavorite)
     {
-        if (IsFavorite)
-        {
-            IsFavorite = false;
-            FavoritedAt = null;
-        }
-        else
-        {
-            IsFavorite = true;
-            FavoritedAt = DateTime.UtcNow;
-        }
+        if (isFavorite == IsFavorite) return;
+        IsFavorite = isFavorite;
+        FavoritedAt = isFavorite ? DateTime.UtcNow : null;
     }
 
     public void AddTag(Tag tag)

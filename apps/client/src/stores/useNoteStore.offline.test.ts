@@ -3,6 +3,7 @@
  * to it when the API cannot be reached, and remembering what was loaded.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { draftCommand, skipVaultMove } from "../test/localDrafts";
 import { invoke } from "@tauri-apps/api/core";
 import { useNoteStore } from "./useNoteStore";
 import type { OfflineCache } from "../lib/offlineCache";
@@ -32,8 +33,12 @@ function ok(body: unknown) {
 }
 
 beforeEach(() => {
+  skipVaultMove();
+  useNoteStore.setState({ offlineOwner: "me" });
   drafts = null;
   vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+    const fromDb = draftCommand(cmd, args, { get: () => drafts, set: (v) => { drafts = v; } });
+    if (fromDb) return fromDb.value;
     if (cmd === "load_note_drafts") return drafts;
     if (cmd === "save_note_drafts") {
       drafts = (args as { drafts: string }).drafts;
@@ -59,9 +64,9 @@ describe("useNoteStore offline copy", () => {
   });
 
   it("shows the copy at once, without waiting for the drafts (slow to open), and lays them on top after", async () => {
-    let release!: (value: string | null) => void;
+    let release!: (value: Record<string, string>) => void;
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
-      if (cmd === "load_note_drafts") return new Promise<string | null>((r) => { release = r; });
+      if (cmd === "local_drafts") return new Promise<Record<string, string>>((r) => { release = r; });
       return null;
     });
 
@@ -70,9 +75,25 @@ describe("useNoteStore offline copy", () => {
     expect(useNoteStore.getState().visibleNoteIds).toEqual(["a", "b", "c"]);
     expect(useNoteStore.getState().offlineOwner).toBe("u1");
     await vi.waitFor(() => expect(release).toBeTypeOf("function"));
-    release(JSON.stringify({ a: { title: "Editada", content: "<p>sin conexión</p>", tagNames: [], savedAt: "" } }));
+    release({ a: JSON.stringify({ title: "Editada", content: "<p>sin conexión</p>", tagNames: [], savedAt: "" }) });
     await hydrating;
     expect(useNoteStore.getState().notes.find((n) => n.id === "a")).toMatchObject({ title: "Editada" });
+  });
+
+  it("shows changes still pending on this device: space, favorite and deletion", async () => {
+    drafts = JSON.stringify({
+      a: { title: "", content: "", tagNames: [], textUnchanged: true, pendingMove: { tabId: "t2" }, pendingFavorite: { isFavorite: true, favoritedAt: "2026-12-09" }, savedAt: "" },
+      b: { title: "", content: "", tagNames: [], pendingDelete: true, savedAt: "" },
+    });
+
+    await useNoteStore.getState().hydrateOffline(CACHE);
+
+    const s = useNoteStore.getState();
+    expect(s.notes.find((n) => n.id === "a")).toMatchObject({ tabId: "t2", isFavorite: true, content: "<p>texto de a</p>" });
+    expect(s.notes.find((n) => n.id === "b")).toBeUndefined();
+    expect(s.visibleNoteIds).toEqual(["a", "c"]);
+    // b (deleted) no longer counts in t1, and a counts in t2 where it moved.
+    expect(s.tabs.map((t) => t.noteCount)).toEqual([0, 2]);
   });
 
   it("shows a pending draft's text instead of the saved copy", async () => {

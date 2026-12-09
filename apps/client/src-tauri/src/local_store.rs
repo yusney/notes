@@ -129,7 +129,8 @@ fn set_meta(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Deletes every row: notes, spaces, tags and settings.
+/// Deletes the synced copy: notes, spaces, tags and settings. Pending
+/// changes made on this device are kept (see `clear_drafts`).
 fn clear(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "DELETE FROM note_tags; DELETE FROM notes; DELETE FROM tags; DELETE FROM tabs; DELETE FROM meta;",
@@ -175,6 +176,7 @@ pub fn apply(conn: &mut Connection, user_id: &str, since: i64, page: &SyncPage) 
     }
     if page.reset {
         let profile = meta(&tx, PROFILE).map_err(err)?;
+        // The server starts over; what this device has not uploaded yet stays.
         clear(&tx).map_err(err)?;
         set_meta(&tx, OWNER, user_id).map_err(err)?;
         if let Some(profile) = profile {
@@ -327,9 +329,46 @@ pub fn load(conn: &Connection, user_id: Option<&str>) -> Result<Option<LocalCopy
     Ok(Some(LocalCopy { user_id: owner, user, tabs, notes, lists }))
 }
 
-/// Empties the database (sign-out).
+/// Deletes the copy (sign-out, expired session). Pending changes stay, so
+/// what was typed offline survives signing in again.
 pub fn wipe(conn: &Connection) -> Result<(), String> {
     clear(conn).map_err(err)
+}
+
+// ─── Pending changes (outbox) ────────────────────────────────────────────────
+
+/// `user_id`'s pending changes by note id (JSON as the app saved it).
+/// Another user's are never returned.
+pub fn drafts(conn: &Connection, user_id: &str) -> Result<HashMap<String, String>, String> {
+    conn.prepare("SELECT note_id, draft FROM note_drafts WHERE user_id = ?1")
+        .and_then(|mut s| {
+            s.query_map([user_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<HashMap<_, _>>>()
+        })
+        .map_err(err)
+}
+
+/// Keeps (or replaces) `user_id`'s pending change of one note.
+pub fn put_draft(conn: &Connection, user_id: &str, note_id: &str, draft: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO note_drafts (user_id, note_id, draft) VALUES (?1, ?2, ?3)
+         ON CONFLICT (user_id, note_id) DO UPDATE SET draft = excluded.draft",
+        [user_id, note_id, draft],
+    )
+    .map(|_| ())
+    .map_err(err)
+}
+
+/// Forgets `user_id`'s pending change of one note (uploaded, or dropped).
+pub fn delete_draft(conn: &Connection, user_id: &str, note_id: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM note_drafts WHERE user_id = ?1 AND note_id = ?2", [user_id, note_id])
+        .map(|_| ())
+        .map_err(err)
+}
+
+/// Forgets every pending change, of every user (explicit sign-out).
+pub fn clear_drafts(conn: &Connection) -> Result<(), String> {
+    conn.execute("DELETE FROM note_drafts", []).map(|_| ()).map_err(err)
 }
 
 #[cfg(test)]
@@ -514,6 +553,51 @@ mod tests {
 
         assert!(late.is_err());
         assert_eq!(cursor(db.conn(), "u1").unwrap(), 0);
+    }
+
+    #[test]
+    fn pending_changes_are_kept_per_note_and_belong_to_their_user() {
+        let mut db = TempDb::new();
+
+        put_draft(db.conn(), "u1", "n1", r#"{"title":"a"}"#).unwrap();
+        put_draft(db.conn(), "u1", "n1", r#"{"title":"b"}"#).unwrap();
+        put_draft(db.conn(), "u1", "n2", r#"{"pendingDelete":true}"#).unwrap();
+        put_draft(db.conn(), "u2", "n1", r#"{"title":"de u2"}"#).unwrap();
+        delete_draft(db.conn(), "u1", "n2").unwrap();
+
+        let saved = drafts(db.conn(), "u1").unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved["n1"], r#"{"title":"b"}"#);
+        assert_eq!(drafts(db.conn(), "u2").unwrap()["n1"], r#"{"title":"de u2"}"#, "never mixed");
+    }
+
+    #[test]
+    fn pending_changes_outlive_a_reset_another_user_and_an_expired_session() {
+        let mut db = TempDb::new();
+        with_profile(&mut db, "u1");
+        apply(db.conn(), "u1", 0, &first_page()).unwrap();
+        put_draft(db.conn(), "u1", "n1", r#"{"title":"sin conexión"}"#).unwrap();
+
+        apply(db.conn(), "u1", 5, &page(serde_json::json!({
+            "cursor": 9, "reset": true, "notes": [], "tabs": [], "tags": [], "deleted": {},
+        })))
+        .unwrap();
+        with_profile(&mut db, "u2");
+        wipe(db.conn()).unwrap();
+
+        assert_eq!(drafts(db.conn(), "u1").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_explicit_sign_out_forgets_every_pending_change() {
+        let mut db = TempDb::new();
+        put_draft(db.conn(), "u1", "n1", "{}").unwrap();
+        put_draft(db.conn(), "u2", "m1", "{}").unwrap();
+
+        clear_drafts(db.conn()).unwrap();
+
+        assert!(drafts(db.conn(), "u1").unwrap().is_empty());
+        assert!(drafts(db.conn(), "u2").unwrap().is_empty());
     }
 
     #[test]

@@ -7,6 +7,7 @@
  * useNoteStore.conflicts.test.ts.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { draftCommand, skipVaultMove } from "../test/localDrafts";
 import { invoke } from "@tauri-apps/api/core";
 import { useNoteStore } from "./useNoteStore";
 import type { Note } from "../types";
@@ -36,9 +37,13 @@ function fail(status: number) {
 }
 
 beforeEach(() => {
+  skipVaultMove();
+  useNoteStore.setState({ offlineOwner: "me" });
   vault = null;
   vi.mocked(invoke).mockClear();
   vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+    const fromDb = draftCommand(cmd, args, { get: () => vault, set: (v) => { vault = v; } });
+    if (fromDb) return fromDb.value;
     if (cmd === "load_note_drafts") return vault;
     if (cmd === "save_note_drafts") {
       vault = (args as { drafts: string }).drafts;

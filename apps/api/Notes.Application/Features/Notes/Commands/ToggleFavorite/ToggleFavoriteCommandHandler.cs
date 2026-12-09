@@ -22,7 +22,8 @@ public class ToggleFavoriteCommandHandler : IRequestHandler<ToggleFavoriteComman
         if (note is null || note.UserId != request.UserId)
             return Result<NoteFavoriteDto>.Fail("Note not found.");
 
-        note.ToggleFavorite();
+        if (request.IsFavorite is { } wanted) note.SetFavorite(wanted);
+        else note.ToggleFavorite();
         await _noteRepository.UpdateAsync(note, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
