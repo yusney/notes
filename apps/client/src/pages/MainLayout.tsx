@@ -1,4 +1,4 @@
-import { clearOfflineCache, loadOfflineCache } from "../lib/offlineCache";
+import { forgetOtherAccounts, loadOfflineCache } from "../lib/offlineCache";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
@@ -134,7 +134,7 @@ export function MainLayout() {
           await useNoteStore.getState().hydrateOffline(cache);
         } else {
           // A copy of another account must not survive to open offline.
-          await clearOfflineCache().catch(() => undefined);
+          await forgetOtherAccounts(userId).catch(() => undefined);
           useNoteStore.setState({ offlineOwner: userId });
         }
         // Notes created without network that were not uploaded yet.

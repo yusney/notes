@@ -1,80 +1,81 @@
 import { useEffect } from "react";
 import { useNoteStore } from "../stores/useNoteStore";
 import { useAuthStore } from "../stores/useAuthStore";
-import { saveOfflineCache } from "../lib/offlineCache";
-import type { Note } from "../types";
+import { loadOfflineCache, syncOfflineCache } from "../lib/offlineCache";
 
-/** Changes are saved together after this pause (each save rewrites the vault). */
-export const SAVE_DELAY_MS = 3_000;
+/** Changes seen in the app are synced together after this pause. */
+export const SYNC_DELAY_MS = 3_000;
 
-/**
- * The first copy after opening the app (or signing in) is saved sooner: on
- * mobile the user may leave the app a moment later.
- */
-export const FIRST_SAVE_DELAY_MS = 500;
+/** The first sync after opening the app (or signing in) starts at once. */
+export const FIRST_SYNC_DELAY_MS = 500;
 
 /**
- * Saves the signed-in user's offline copy (profile, spaces, notes and lists)
- * to the encrypted vault whenever it changes. Renders nothing.
+ * Keeps the signed-in user's offline copy (the local database) up to date
+ * with the server: after signing in, when the app comes back to the
+ * foreground or online, and shortly after the app shows changed data (an
+ * edit made here is on the server, so the sync brings it). Renders nothing.
  */
 export function OfflineCacheSync() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
-    // What was last written: an identical copy is not written again.
-    let lastSaved: string | null = null;
+    // The copy in memory is being replaced by the synced one: that change
+    // must not schedule yet another sync.
+    let refreshing = false;
+    let synced = false;
 
-    function save() {
+    async function sync() {
       timer = null;
       const { user, isAuthenticated } = useAuthStore.getState();
-      const { tabs, notes, offlineNotes, offlineLists, offlineOwner } = useNoteStore.getState();
-      // Before the copy is loaded, saving would replace it with an empty one.
-      if (!user || !isAuthenticated || offlineOwner !== user.id) return;
-      // Keep notes still listed somewhere or on screen; others were deleted
-      // or moved out of every list since.
-      const keep = new Set([...Object.values(offlineLists).flat(), ...notes.map((n) => n.id)]);
-      const kept: Record<string, Note> = {};
-      for (const [id, n] of Object.entries(offlineNotes)) if (keep.has(id)) kept[id] = n;
-      const cache = { userId: user.id, user, tabs, notes: kept, lists: offlineLists };
-      const serialized = JSON.stringify(cache);
-      if (serialized === lastSaved) return;
-      lastSaved = serialized;
-      void saveOfflineCache(cache).catch(() => {
-        lastSaved = null;
-      });
+      // Before the copy is loaded the store's offline data is not this user's.
+      if (!user || !isAuthenticated || useNoteStore.getState().offlineOwner !== user.id) return;
+      const isCurrent = () => {
+        const s = useAuthStore.getState();
+        return s.isAuthenticated && s.user?.id === user.id;
+      };
+      try {
+        const changed = await syncOfflineCache(user, isCurrent);
+        synced = true;
+        if (!changed || !isCurrent()) return;
+        const cache = await loadOfflineCache(user.id);
+        if (!cache || !isCurrent()) return;
+        refreshing = true;
+        try {
+          await useNoteStore.getState().refreshOffline(cache);
+        } finally {
+          refreshing = false;
+        }
+      } catch {
+        // No network, or the user changed: the next trigger tries again.
+      }
     }
 
-    function schedule() {
+    function schedule(delay = synced ? SYNC_DELAY_MS : FIRST_SYNC_DELAY_MS) {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(save, lastSaved === null ? FIRST_SAVE_DELAY_MS : SAVE_DELAY_MS);
+      timer = setTimeout(() => void sync(), delay);
     }
 
-    // Android pauses timers once the app is in the background, and closing it
-    // from the recent apps then loses a scheduled save: save it right away.
-    function flush() {
-      if (!timer) return;
-      clearTimeout(timer);
-      save();
-    }
     function onVisibilityChange() {
-      if (document.visibilityState === "hidden") flush();
+      if (document.visibilityState === "visible") schedule(FIRST_SYNC_DELAY_MS);
     }
+    const onOnline = () => schedule(FIRST_SYNC_DELAY_MS);
     document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("pagehide", flush);
+    window.addEventListener("online", onOnline);
 
     const stopNotes = useNoteStore.subscribe((s, prev) => {
-      if (s.offlineNotes !== prev.offlineNotes || s.offlineLists !== prev.offlineLists || s.tabs !== prev.tabs) schedule();
+      if (refreshing) return;
+      if (s.offlineOwner !== prev.offlineOwner) schedule(FIRST_SYNC_DELAY_MS);
+      else if (s.offlineNotes !== prev.offlineNotes || s.tabs !== prev.tabs) schedule();
     });
     const stopAuth = useAuthStore.subscribe((s, prev) => {
-      // Signing out deletes the copy from the vault: the next one must be
-      // written even if it is identical.
-      if (s.isAuthenticated !== prev.isAuthenticated || s.user?.id !== prev.user?.id) lastSaved = null;
+      if (s.isAuthenticated !== prev.isAuthenticated || s.user?.id !== prev.user?.id) synced = false;
       if (s.user !== prev.user) schedule();
     });
+    schedule();
     return () => {
       stopNotes();
       stopAuth();
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("online", onOnline);
       if (timer) clearTimeout(timer);
     };
   }, []);

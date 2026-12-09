@@ -219,6 +219,11 @@ interface NoteStore {
 
   /** Shows the saved copy (with pending drafts on top) while fresh data loads. */
   hydrateOffline: (cache: OfflineCache) => Promise<void>;
+  /**
+   * Replaces the offline copy in memory with a freshly synced one (pending
+   * drafts on top), without touching what is on screen.
+   */
+  refreshOffline: (cache: OfflineCache) => Promise<void>;
   /** Brings back notes created without network that were not uploaded yet. */
   restorePending: () => Promise<void>;
 
@@ -392,6 +397,20 @@ async function createCopy(
   return note;
 }
 
+/** The copy's notes, with what was typed in pending drafts on top. */
+async function withDrafts(cache: OfflineCache): Promise<Record<string, Note>> {
+  const drafts = await loadDrafts().catch(() => ({}) as Awaited<ReturnType<typeof loadDrafts>>);
+  const offlineNotes: Record<string, Note> = {};
+  for (const [id, cached] of Object.entries(cache.notes)) {
+    const found = drafts[id];
+    // The copy is this account's; so must be any draft laid over it.
+    const draft = found && (!found.ownerId || found.ownerId === cache.userId) && !found.pendingDelete ? found : undefined;
+    // A pending draft is newer than the copy: show what was typed.
+    offlineNotes[id] = draft ? { ...cached, title: draft.title, content: draft.content } : cached;
+  }
+  return offlineNotes;
+}
+
 /** The offline copy without one note (deleted). */
 function forgetOffline(s: Pick<NoteStore, "offlineNotes" | "offlineLists">, id: string) {
   const { [id]: _forgotten, ...offlineNotes } = s.offlineNotes;
@@ -471,15 +490,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
   lastMove: null,
 
   hydrateOffline: async (cache) => {
-    const drafts = await loadDrafts().catch(() => ({}) as Awaited<ReturnType<typeof loadDrafts>>);
-    const offlineNotes: Record<string, Note> = {};
-    for (const [id, cached] of Object.entries(cache.notes)) {
-      const found = drafts[id];
-      // The copy is this account's; so must be any draft laid over it.
-      const draft = found && (!found.ownerId || found.ownerId === cache.userId) && !found.pendingDelete ? found : undefined;
-      // A pending draft is newer than the copy: show what was typed.
-      offlineNotes[id] = draft ? { ...cached, title: draft.title, content: draft.content } : cached;
-    }
+    const offlineNotes = await withDrafts(cache);
     set({
       tabs: cache.tabs,
       offlineNotes,
@@ -489,6 +500,12 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
       listKey: null,
       offlineOwner: cache.userId,
     });
+  },
+
+  refreshOffline: async (cache) => {
+    const offlineNotes = await withDrafts(cache);
+    if (get().offlineOwner !== cache.userId) return;
+    set({ offlineNotes, offlineLists: cache.lists });
   },
 
   restorePending: async () => {
