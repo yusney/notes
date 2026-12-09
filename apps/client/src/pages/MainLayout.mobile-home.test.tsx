@@ -56,6 +56,8 @@ const { defaultNoteStoreMockState } = vi.hoisted(() => ({
     visibleNoteIds: [],
     activeTabId: null,
     activeNoteId: null,
+    // The user's saved copy was already opened (see MainLayout).
+    offlineOwner: null as string | null,
     fetchTabs: vi.fn().mockResolvedValue(undefined),
     syncDrafts: vi.fn().mockResolvedValue(0),
     restorePending: vi.fn().mockResolvedValue(undefined),
@@ -195,10 +197,13 @@ describe("MainLayout mobile home integration (PR3 hotfix — shell-redesign-v1)"
     defaultNoteStoreMockState.notes = [];
     defaultNoteStoreMockState.activeNoteId = null;
     defaultNoteStoreMockState.activeTabId = null;
+    defaultNoteStoreMockState.offlineOwner = null;
   });
 
   it("renders the EmptyState in the MobileShell <main> at '/' when the store is empty (mobile)", () => {
     mockMatchMedia(true);
+    // An empty store means "no notes" only once the user's copy was opened.
+    defaultNoteStoreMockState.offlineOwner = "opened";
 
     const { container } = render(
       <MemoryRouter initialEntries={["/"]}>

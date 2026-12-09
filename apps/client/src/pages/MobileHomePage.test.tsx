@@ -88,6 +88,8 @@ function mockStore(overrides: Record<string, unknown> = {}) {
     setActiveNote: vi.fn(),
     fetchTags: vi.fn().mockResolvedValue(undefined),
     fetchTabs: vi.fn().mockResolvedValue(undefined),
+    // The user's saved copy was opened (see MainLayout).
+    offlineOwner: "u1",
     ...overrides,
   } as never);
 }
@@ -106,10 +108,17 @@ describe("MobileHomePage (PR3 hotfix — shell-redesign-v1)", () => {
   });
 
   it("renders the EmptyState when the store has zero notes (mobile home empty case)", () => {
-    mockStore({ notes: [], filteredNotes: () => [] });
+    mockStore({ notes: [], filteredNotes: () => [], offlineOwner: "u1" });
     renderPage();
     // EmptyState exposes data-testid="empty-state" (S1 contract).
     expect(screen.getByTestId("empty-state")).toBeInTheDocument();
+  });
+
+  it("while the user's saved copy is still opening, it shows loading, not the empty \"Crear nota\" screen", () => {
+    mockStore({ notes: [], filteredNotes: () => [], offlineOwner: null });
+    renderPage();
+    expect(screen.getByTestId("home-loading")).toBeInTheDocument();
+    expect(screen.queryByTestId("empty-state")).not.toBeInTheDocument();
   });
 
   it("the loading state fills the width of the shell so it is centered on screen", () => {

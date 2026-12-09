@@ -57,8 +57,12 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 function fromLocal(copy: LocalCopy): OfflineCache {
+  // The screen lists notes in the order they are held, and the database
+  // sends them unordered: hold them newest first, as in the "all" list.
   const notes: Record<string, Note> = {};
-  for (const [id, n] of Object.entries(copy.notes)) {
+  for (const id of [...(copy.lists.all ?? []), ...Object.keys(copy.notes)]) {
+    const n = copy.notes[id];
+    if (!n || id in notes) continue;
     const tags: Tag[] = n.tags.map((t) => ({ ...t, userId: copy.userId, createdAt: "" }));
     notes[id] = { ...n, tags };
   }

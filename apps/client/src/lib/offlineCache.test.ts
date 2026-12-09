@@ -70,6 +70,19 @@ describe("offline copy", () => {
     expect(copy!.tabs).toEqual([{ id: "t1", name: "General", noteCount: 2 }]);
   });
 
+  it("holds the notes newest first, whatever order the database sends them in", async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce(emptyPage(1));
+    await syncOfflineCache(user, () => true);
+    const load = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd !== "local_load_copy") return load(cmd, args as never);
+      const n = (id: string) => ({ ...syncNote(id), tags: [] });
+      return { userId: "u1", user, tabs: [], notes: { b: n("b"), c: n("c"), a: n("a") }, lists: { all: ["a", "b", "c"] } };
+    });
+
+    expect(Object.keys((await loadOfflineCache("u1"))!.notes)).toEqual(["a", "b", "c"]);
+  });
+
   it("the next sync asks only for what changed after the cursor", async () => {
     vi.mocked(apiClient.get).mockResolvedValueOnce(emptyPage(5, { notes: [syncNote("a")] }));
     await syncOfflineCache(user, () => true);

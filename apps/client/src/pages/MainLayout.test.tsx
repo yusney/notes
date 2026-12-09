@@ -121,6 +121,25 @@ describe("MainLayout", () => {
   // PR2 — REQ-LAY-02: FAB removed from the layout (the "+" action moves
   // to the BottomNav "Nueva" tab). We assert the FAB is GONE so the
   // muscle-memory regression of re-adding it would be caught here.
+  it("coming back from a note keeps the list and the space, and only refreshes the list", async () => {
+    // /notes/:id is its own route: the layout unmounts while a note is open
+    // and mounts again on "back", with this user's data still loaded.
+    const notes = useNoteStore.getState() as unknown as Record<string, unknown> & {
+      fetchNotes: ReturnType<typeof vi.fn>; fetchTabs: ReturnType<typeof vi.fn>;
+    };
+    useNoteStore.setState({ offlineOwner: "1", activeTabId: "t2", page: 3 } as never);
+    notes.fetchNotes.mockClear();
+    notes.fetchTabs.mockClear();
+
+    render(<MemoryRouter><MainLayout /></MemoryRouter>);
+
+    await waitFor(() => expect(notes.fetchNotes).toHaveBeenCalledWith("t2"));
+    expect(notes.activeTabId).toBe("t2");
+    expect(notes.page).toBe(1);
+    expect(notes.fetchTabs).not.toHaveBeenCalled();
+    useNoteStore.setState({ offlineOwner: null, activeTabId: null, page: 1 } as never);
+  });
+
   it("brings back notes created without network before loading the list", async () => {
     const notes = useNoteStore.getState() as unknown as { restorePending: ReturnType<typeof vi.fn>; fetchNotes: ReturnType<typeof vi.fn> };
     notes.restorePending.mockClear();

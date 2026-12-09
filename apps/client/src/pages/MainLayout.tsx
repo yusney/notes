@@ -100,6 +100,18 @@ export function MainLayout() {
   // Only run when authenticated — prevents 401 storms on login page
   useEffect(() => {
     if (!isAuthenticated) return;
+    // `/notes/:id` is its own route: this layout unmounts while a note is
+    // open and mounts again on "back". This user's data is still loaded
+    // then: keep the list and the space they were in, and only refresh it.
+    const userId = useAuthStore.getState().user?.id;
+    const loaded = useNoteStore.getState();
+    if (userId && loaded.offlineOwner === userId) {
+      // From the first page, like a fresh list: a later page loaded by the
+      // infinite scroll would otherwise become the top of the list.
+      useNoteStore.setState({ page: 1 });
+      void Promise.resolve(loaded.fetchNotes(loaded.activeTabId ?? undefined)).catch(() => undefined);
+      return;
+    }
     async function init() {
       // ⚠️ Clear stale data from previous users BEFORE fetching new data.
       // useNoteStore.fetchNotes() MERGES existing `notes` with the

@@ -58,6 +58,23 @@ describe("useNoteStore offline copy", () => {
     expect(s.notes.find((n) => n.id === "a")!.content).toBe("<p>texto de a</p>");
   });
 
+  it("shows the copy at once, without waiting for the drafts (slow to open), and lays them on top after", async () => {
+    let release!: (value: string | null) => void;
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "load_note_drafts") return new Promise<string | null>((r) => { release = r; });
+      return null;
+    });
+
+    const hydrating = useNoteStore.getState().hydrateOffline(CACHE);
+
+    expect(useNoteStore.getState().visibleNoteIds).toEqual(["a", "b", "c"]);
+    expect(useNoteStore.getState().offlineOwner).toBe("u1");
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    release(JSON.stringify({ a: { title: "Editada", content: "<p>sin conexión</p>", tagNames: [], savedAt: "" } }));
+    await hydrating;
+    expect(useNoteStore.getState().notes.find((n) => n.id === "a")).toMatchObject({ title: "Editada" });
+  });
+
   it("shows a pending draft's text instead of the saved copy", async () => {
     drafts = JSON.stringify({ a: { title: "Editada", content: "<p>sin conexión</p>", tagNames: [], savedAt: "" } });
 
