@@ -194,6 +194,53 @@ describe("changes to server notes without network", () => {
     expect(stored()).toEqual({});
   });
 
+  it("text typed as the session ends is kept for the user who typed it", async () => {
+    // Signing out (an expired session) clears the owner before the save fails.
+    useNoteStore.setState({ offlineOwner: null });
+
+    await useNoteStore.getState().updateNote("s1", { title: "Compras", content: "<p>no se pierde</p>" }).catch(() => undefined);
+
+    expect(stored().s1).toMatchObject({ content: "<p>no se pierde</p>", ownerId: "me" });
+  });
+
+  it("a move to a space deleted elsewhere is dropped, and the favorite is still sent", async () => {
+    await useNoteStore.getState().moveNoteToTab("s1", "t2");
+    await useNoteStore.getState().toggleFavorite("s1");
+    handler = (c) => (c.url.endsWith("/tab") ? { status: 404, body: { errors: ["Tab not found."] } } : undefined);
+
+    await sync();
+    expect(writes().map((c) => c.url)).toEqual(["/api/notes/s1/tab", "/api/notes/s1/favorite"]);
+    expect(stored()).toEqual({});
+  });
+
+  it("two quick taps on the favorite leave it as it was", async () => {
+    online = true;
+
+    await Promise.all([useNoteStore.getState().toggleFavorite("s1"), useNoteStore.getState().toggleFavorite("s1")]);
+
+    expect(writes().map((c) => c.body?.isFavorite)).toEqual([true, false]);
+    expect(useNoteStore.getState().notes[0].isFavorite).toBe(false);
+  });
+
+  it("deleting a note already gone from the server forgets its pending changes", async () => {
+    await useNoteStore.getState().updateNote("s1", { title: "Compras", content: "<p>x</p>" }).catch(() => undefined);
+    online = true;
+    handler = (c) => (c.method === "DELETE" ? { status: 404, body: {} } : undefined);
+
+    await useNoteStore.getState().deleteNote("s1");
+
+    expect(stored()).toEqual({});
+  });
+
+  it("moving a note not uploaded yet, while another page is shown, keeps the move", async () => {
+    const note = await useNoteStore.getState().createNote({ title: "Nueva", content: "", tabId: "t1" });
+    useNoteStore.setState({ notes: [] });
+
+    await useNoteStore.getState().moveNoteToTab(note.id, "t2");
+
+    expect(stored()[note.id]).toMatchObject({ pendingCreate: { tabId: "t2" } });
+  });
+
   it("with network, a move is sent at once and nothing stays pending", async () => {
     online = true;
     handler = (c) => (c.method === "GET" ? { status: 200, body: { items: [], totalCount: 0, page: 1, pageSize: 20 } } : undefined);

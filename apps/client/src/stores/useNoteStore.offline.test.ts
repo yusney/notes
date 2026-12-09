@@ -92,6 +92,8 @@ describe("useNoteStore offline copy", () => {
     expect(s.notes.find((n) => n.id === "a")).toMatchObject({ tabId: "t2", isFavorite: true, content: "<p>texto de a</p>" });
     expect(s.notes.find((n) => n.id === "b")).toBeUndefined();
     expect(s.visibleNoteIds).toEqual(["a", "c"]);
+    // b (deleted) no longer counts in t1, and a counts in t2 where it moved.
+    expect(s.tabs.map((t) => t.noteCount)).toEqual([0, 2]);
   });
 
   it("shows a pending draft's text instead of the saved copy", async () => {

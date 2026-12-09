@@ -77,10 +77,14 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 let owner: string | null = null;
+// The last user whose copy was loaded. A save that fails as the session
+// ends (owner already cleared) is still kept for the user who typed it.
+let lastOwner: string | null = null;
 
 /** Sets whose drafts are read and written (the user whose copy is loaded). */
 export function setDraftsOwner(userId: string | null): void {
   owner = userId;
+  if (userId) lastOwner = userId;
 }
 
 /** Older versions' drafts were moved out of the vault (once per device). */
@@ -120,9 +124,8 @@ async function moveVaultDrafts(userId: string): Promise<void> {
   localStorage.setItem(MOVED_KEY, "1");
 }
 
-async function readDrafts(): Promise<NoteDrafts> {
-  if (!owner) return {};
-  const userId = owner;
+async function readDrafts(userId: string | null = owner): Promise<NoteDrafts> {
+  if (!userId) return {};
   try {
     await moveVaultDrafts(userId).catch(() => undefined);
     const raw = await invoke<Record<string, string>>("local_drafts", { userId });
@@ -147,9 +150,9 @@ function putDraft(userId: string, noteId: string, draft: NoteDraft): Promise<voi
 
 export function saveDraft(noteId: string, draft: DraftInput): Promise<void> {
   return enqueue(async () => {
-    const userId = draft.ownerId ?? owner;
+    const userId = draft.ownerId ?? owner ?? lastOwner;
     if (!userId) throw new Error("No signed-in user to keep the change for.");
-    const stored = (await readDrafts())[noteId];
+    const stored = (await readDrafts(userId))[noteId];
     // A note deleted on this device waits only for its delete: a late save
     // of it must not turn the delete back into an edit.
     if (stored?.pendingDelete && !draft.pendingDelete) return;

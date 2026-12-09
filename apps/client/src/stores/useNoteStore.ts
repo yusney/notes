@@ -425,6 +425,17 @@ async function withDrafts(cache: OfflineCache): Promise<Record<string, Note>> {
   return offlineNotes;
 }
 
+/** The copy's space counts with the pending deletions and moves applied. */
+function spaceCounts(tabs: Tab[], cache: OfflineCache, changed: Record<string, Note>, deleted: Set<string>): Tab[] {
+  let counted = tabs;
+  for (const id of deleted) counted = adjustTabCount(counted, cache.notes[id]?.tabId, -1);
+  for (const [id, note] of Object.entries(changed)) {
+    const from = cache.notes[id]?.tabId;
+    if (from && from !== note.tabId) counted = adjustTabCount(adjustTabCount(counted, from, -1), note.tabId, 1);
+  }
+  return counted;
+}
+
 /** The note's text as a pending change keeps it (its server version). */
 function currentText(note: Note) {
   return { title: note.title, content: note.content, tagNames: note.tags.map((t) => t.name), baseVersion: note.version };
@@ -492,7 +503,13 @@ function adjustTabCount(tabs: Tab[], tabId: string | undefined, delta: number): 
 async function sendMoveAndFavorite(id: string, draft: NoteDraft): Promise<boolean> {
   try {
     if (draft.pendingMove) {
-      await apiClient.put(`/api/notes/${id}/tab`, { tabId: draft.pendingMove.tabId });
+      try {
+        await apiClient.put(`/api/notes/${id}/tab`, { tabId: draft.pendingMove.tabId });
+      } catch (err) {
+        // 404 is also the answer when the space was deleted elsewhere: the
+        // move is dropped and the rest still goes (a gone note fails next).
+        if (!(err instanceof ApiClientError && err.statusCode === 404)) throw err;
+      }
       await stepSent(id, { pendingMove: draft.pendingMove });
     }
     if (draft.pendingFavorite) {
@@ -561,6 +578,8 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         return deleted.has(n.id) ? [] : [changed[n.id] ?? n];
       }),
       visibleNoteIds: s.visibleNoteIds.filter((id) => !deleted.has(id)),
+      // Counts still from the copy: a note deleted or moved here moves with it.
+      tabs: s.tabs !== cache.tabs ? s.tabs : spaceCounts(s.tabs, cache, changed, deleted),
     }));
   },
 
@@ -981,8 +1000,11 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
           await apiClient.delete(`/api/notes/${id}`);
           await deleteDraft(id).catch(() => undefined);
         } catch (err) {
-          // Already gone from the server: nothing left to do there.
-          if (err instanceof ApiClientError && err.statusCode === 404) return;
+          // Already gone from the server: nothing left to send for it.
+          if (err instanceof ApiClientError && err.statusCode === 404) {
+            await deleteDraft(id).catch(() => undefined);
+            return;
+          }
           if (!isUnreachable(err)) throw err;
           // Without network the delete waits on this device for the next sync.
           await keepDraft(get, id, { title: "", content: "", tagNames: [], pendingCreate: null, pendingDelete: true });
@@ -1009,8 +1031,9 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     // local closure and only commit it to `lastMove` after the PUT resolves
     // successfully — committing earlier would surface a "Nota movida a X"
     // toast for moves that ultimately fail (network/404/500).
-    const { notes, tabs, activeTabId } = get();
-    const note = notes.find((n) => n.id === noteId);
+    const { notes, tabs, activeTabId, unsyncedNotes } = get();
+    // A note not uploaded yet may be outside the page shown.
+    const note = notes.find((n) => n.id === noteId) ?? unsyncedNotes[noteId];
     const sourceTabId = note?.tabId ?? "";
     const destTab = tabs.find((t) => t.id === tabId);
     const destTabName = destTab?.name ?? "";
@@ -1036,6 +1059,10 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
           }
           kept = true;
         }
+      }
+      if (kept && !note) {
+        set({ error: "No se pudo mover la nota" });
+        throw new Error("No se pudo mover la nota");
       }
       // Without network: the move waits on this device for the next sync.
       if (kept && note) await savePendingChange(noteId, { pendingMove: { tabId } }, currentText(note));
@@ -1216,25 +1243,30 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
 
   clearUndo: () => set({ lastMove: null }),
 
-  toggleFavorite: async (noteId) => {
-    const note = get().notes.find((n) => n.id === noteId);
+  // In the note's queue: a sync sending this note runs before or after, and
+  // a second tap reads the value the first one left.
+  toggleFavorite: (noteId) => runForNote(noteId, async () => {
+    const note = get().notes.find((n) => n.id === noteId) ?? get().unsyncedNotes[noteId];
     const isFavorite = !note?.isFavorite;
-    // In the note's queue, so a sync sending this note runs before or after.
-    const updated = await runForNote(noteId, async (): Promise<{ isFavorite: boolean; favoritedAt: string | null }> => {
+    const keep = async () => {
+      // Without network: the favorite waits on this device for the next sync.
+      const kept = { isFavorite, favoritedAt: isFavorite ? new Date().toISOString() : null };
+      await savePendingChange(noteId, { pendingFavorite: kept }, currentText(note!));
+      return kept;
+    };
+    let updated: { isFavorite: boolean; favoritedAt: string | null };
+    if (note && get().unsyncedNotes[noteId]) {
+      updated = await keep();
+    } else {
       try {
         // The wanted value, not a toggle: safe to send again after a lost answer.
-        if (get().unsyncedNotes[noteId]) throw new TypeError("Not uploaded yet");
-        const sent = await apiClient.put<ApiFavoriteResponse>(`/api/notes/${noteId}/favorite`, { isFavorite });
+        updated = await apiClient.put<ApiFavoriteResponse>(`/api/notes/${noteId}/favorite`, { isFavorite });
         await patchDraft(noteId, {}, ["pendingFavorite"]).catch(() => undefined);
-        return sent;
       } catch (err) {
-        if (!note || !(err instanceof TypeError || isUnreachable(err))) throw err;
-        // Without network: the favorite waits on this device for the next sync.
-        const kept = { isFavorite, favoritedAt: isFavorite ? new Date().toISOString() : null };
-        await savePendingChange(noteId, { pendingFavorite: kept }, currentText(note));
-        return kept;
+        if (!note || !isUnreachable(err)) throw err;
+        updated = await keep();
       }
-    });
+    }
     const favorite = (n: Note): Note =>
       n.id === noteId ? { ...n, isFavorite: updated.isFavorite, favoritedAt: updated.favoritedAt } : n;
     set((s) => ({
@@ -1247,8 +1279,9 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         s.isFavoriteOnly && !updated.isFavorite
           ? s.visibleNoteIds.filter((id) => id !== noteId)
           : s.visibleNoteIds,
+      unsyncedNotes: s.unsyncedNotes[noteId] ? { ...s.unsyncedNotes, [noteId]: favorite(s.unsyncedNotes[noteId]) } : s.unsyncedNotes,
     }));
-  },
+  }),
 
   getShareWarning: async (noteId) => {
     // A note not uploaded yet cannot have links, and without network the
