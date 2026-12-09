@@ -15,9 +15,16 @@ async function probe() {
 
 /** Brings the screen up to date once the API answers again. */
 function refreshAfterReconnect() {
-  const notes = useNoteStore.getState();
-  void notes.syncDrafts().catch(() => 0);
-  void notes.fetchNotes(notes.activeTabId ?? undefined);
+  // Changes made offline go first: a list asked before would bring back a
+  // note deleted here or show a moved one in its old space.
+  void useNoteStore
+    .getState()
+    .syncDrafts()
+    .catch(() => 0)
+    .then(() => {
+      const notes = useNoteStore.getState();
+      return notes.fetchNotes(notes.activeTabId ?? undefined);
+    });
   void useTagStore.getState().fetchTags();
 }
 

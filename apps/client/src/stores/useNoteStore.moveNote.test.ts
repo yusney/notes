@@ -18,7 +18,8 @@ import { act } from "@testing-library/react";
 import { useNoteStore } from "./useNoteStore";
 import type { Note, Tab } from "../types";
 
-vi.mock("../api/client", () => ({
+vi.mock("../api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/client")>()),
   apiClient: {
     get: vi.fn(),
     post: vi.fn(),

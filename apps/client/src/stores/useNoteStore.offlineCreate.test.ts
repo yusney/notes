@@ -4,6 +4,7 @@
  * the connection returns.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { draftCommand, skipVaultMove } from "../test/localDrafts";
 import { invoke } from "@tauri-apps/api/core";
 import { useNoteStore } from "./useNoteStore";
 import { useConnectivityStore } from "./useConnectivityStore";
@@ -22,11 +23,15 @@ function stored(): Record<string, Record<string, unknown>> {
 const writes = () => calls.filter((c) => c.method !== "GET");
 
 beforeEach(() => {
+  skipVaultMove();
+  useNoteStore.setState({ offlineOwner: "me" });
   vault = null;
   calls = [];
   online = false;
   handler = () => undefined;
   vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+    const fromDb = draftCommand(cmd, args, { get: () => vault, set: (v) => { vault = v; } });
+    if (fromDb) return fromDb.value;
     if (cmd === "load_note_drafts") return vault;
     if (cmd === "save_note_drafts") {
       vault = (args as { drafts: string }).drafts;

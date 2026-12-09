@@ -71,7 +71,8 @@ describe("useNoteStore - new features", () => {
 
     await useNoteStore.getState().toggleFavorite("n1");
 
-    expect(apiClient.put).toHaveBeenCalledWith("/api/notes/n1/favorite");
+    // The wanted value, so a retry cannot flip it back.
+    expect(apiClient.put).toHaveBeenCalledWith("/api/notes/n1/favorite", { isFavorite: true });
     const updated = useNoteStore.getState().notes.find((n) => n.id === "n1");
     expect(updated?.isFavorite).toBe(true);
   });
