@@ -120,13 +120,18 @@ public class NotesController : ControllerBase
     }
 
     // PUT /api/notes/{id}/favorite
+    // Body { "isFavorite": true|false } sets the value (safe to retry);
+    // without a body the favorite is toggled (older clients).
     [HttpPut("{id:guid}/favorite")]
-    public async Task<IActionResult> ToggleFavorite(Guid id, CancellationToken ct)
+    public async Task<IActionResult> ToggleFavorite(
+        Guid id,
+        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] SetFavoriteRequest? request,
+        CancellationToken ct)
     {
         var userId = GetUserId();
         if (userId == Guid.Empty) return Unauthorized();
 
-        var result = await _mediator.Send(new ToggleFavoriteCommand(userId, id), ct);
+        var result = await _mediator.Send(new ToggleFavoriteCommand(userId, id, request?.IsFavorite), ct);
 
         if (!result.IsSuccess)
             return NotFound(new { errors = result.Errors });
@@ -270,3 +275,6 @@ public record UpdateNoteRequest(
 public record CreateShareLinkRequest(DateTime? ExpiresAt = null);
 
 public record MoveNoteToTabRequest(Guid TabId);
+
+/// <param name="IsFavorite">The wanted value; null (or no body) toggles.</param>
+public record SetFavoriteRequest(bool? IsFavorite);

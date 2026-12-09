@@ -38,6 +38,40 @@ public class NotesControllerFavoriteTests : IClassFixture<NotesApiFactory>
     }
 
     [Fact]
+    public async Task SetFavorite_WithAValue_IsSafeToRetry()
+    {
+        // Offline devices retry: sending the wanted value twice must not
+        // flip it back like a toggle would.
+        var (client, tabId) = await ClientWithTabAsync();
+        var noteId = await CreateNoteAsync(client, tabId, "Fav Note");
+
+        for (var i = 0; i < 2; i++)
+        {
+            var resp = await client.PutAsJsonAsync($"/api/notes/{noteId}/favorite", new { isFavorite = true });
+            resp.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("isFavorite").GetBoolean().Should().BeTrue();
+        }
+
+        var off = await client.PutAsJsonAsync($"/api/notes/{noteId}/favorite", new { isFavorite = false });
+        var body = await off.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("isFavorite").GetBoolean().Should().BeFalse();
+        body.GetProperty("favoritedAt").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task ToggleFavorite_WithoutABody_StillToggles()
+    {
+        // Older clients send no body.
+        var (client, tabId) = await ClientWithTabAsync();
+        var noteId = await CreateNoteAsync(client, tabId, "Fav Note");
+
+        await client.PutAsync($"/api/notes/{noteId}/favorite", null);
+        var second = await client.PutAsync($"/api/notes/{noteId}/favorite", null);
+
+        (await second.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("isFavorite").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
     public async Task ToggleFavorite_NonExistingNote_Returns404()
     {
         var (client, _) = await ClientWithTabAsync();
