@@ -94,6 +94,14 @@ describe("OfflineCacheSync", () => {
     expect(isCurrent()).toBe(false);
   });
 
+  it("signing out leaves the data in memory without an owner, so the next sign-in loads it again", () => {
+    render(<OfflineCacheSync />);
+
+    act(() => { useAuthStore.setState({ user: null, isAuthenticated: false }); });
+
+    expect(useNoteStore.getState().offlineOwner).toBeNull();
+  });
+
   it("syncs when the app comes back online", async () => {
     render(<OfflineCacheSync />);
     await act(async () => { await vi.advanceTimersByTimeAsync(FIRST_SYNC_DELAY_MS); });

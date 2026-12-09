@@ -68,6 +68,9 @@ export function OfflineCacheSync() {
     });
     const stopAuth = useAuthStore.subscribe((s, prev) => {
       if (s.isAuthenticated !== prev.isAuthenticated || s.user?.id !== prev.user?.id) synced = false;
+      // Signed out: the data in memory is no one's until the next sign-in
+      // loads it again (see MainLayout).
+      if (!s.isAuthenticated && prev.isAuthenticated) useNoteStore.setState({ offlineOwner: null });
       if (s.user !== prev.user) schedule();
     });
     schedule();
