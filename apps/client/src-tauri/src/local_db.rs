@@ -46,8 +46,15 @@ const MIGRATIONS: &[&str] = &[
      );
      CREATE INDEX note_tags_by_tag ON note_tags (tag_id);",
     // 3: changes made on this device not yet on the server, one entry per
-    // note with its pending state (JSON owned by the app, see noteDrafts.ts).
-    "CREATE TABLE note_drafts (note_id TEXT PRIMARY KEY NOT NULL, draft TEXT NOT NULL);",
+    // user and note with its pending state (JSON owned by the app, see
+    // noteDrafts.ts). Kept apart from the copy: they outlive an expired
+    // session and another account signing in.
+    "CREATE TABLE note_drafts (
+        user_id TEXT NOT NULL,
+        note_id TEXT NOT NULL,
+        draft TEXT NOT NULL,
+        PRIMARY KEY (user_id, note_id)
+     );",
 ];
 
 /// Opens (or creates) the encrypted database at `path` with `key` and brings
