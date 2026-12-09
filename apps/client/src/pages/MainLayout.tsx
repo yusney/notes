@@ -106,6 +106,9 @@ export function MainLayout() {
     const userId = useAuthStore.getState().user?.id;
     const loaded = useNoteStore.getState();
     if (userId && loaded.offlineOwner === userId) {
+      // From the first page, like a fresh list: a later page loaded by the
+      // infinite scroll would otherwise become the top of the list.
+      useNoteStore.setState({ page: 1 });
       void Promise.resolve(loaded.fetchNotes(loaded.activeTabId ?? undefined)).catch(() => undefined);
       return;
     }

@@ -58,6 +58,7 @@ export function MobileHomePage() {
     createNote,
     createTab,
     setActiveNote,
+    offlineOwner,
   } = useNoteStore();
 
   async function handleCreateNote() {
@@ -102,7 +103,9 @@ export function MobileHomePage() {
   // wide-viewport list panel).
   // Only while there is nothing to show: notes from the offline copy stay
   // on screen while fresh ones load.
-  if (isLoading && notes.length === 0) {
+  // Until the user's saved copy was opened (no owner yet) an empty store
+  // does not mean there are no notes: never offer "Crear nota" then.
+  if (notes.length === 0 && (isLoading || !offlineOwner)) {
     return (
       <div
         data-testid="home-loading"

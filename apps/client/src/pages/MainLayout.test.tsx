@@ -127,7 +127,7 @@ describe("MainLayout", () => {
     const notes = useNoteStore.getState() as unknown as Record<string, unknown> & {
       fetchNotes: ReturnType<typeof vi.fn>; fetchTabs: ReturnType<typeof vi.fn>;
     };
-    useNoteStore.setState({ offlineOwner: "1", activeTabId: "t2" } as never);
+    useNoteStore.setState({ offlineOwner: "1", activeTabId: "t2", page: 3 } as never);
     notes.fetchNotes.mockClear();
     notes.fetchTabs.mockClear();
 
@@ -135,8 +135,9 @@ describe("MainLayout", () => {
 
     await waitFor(() => expect(notes.fetchNotes).toHaveBeenCalledWith("t2"));
     expect(notes.activeTabId).toBe("t2");
+    expect(notes.page).toBe(1);
     expect(notes.fetchTabs).not.toHaveBeenCalled();
-    useNoteStore.setState({ offlineOwner: null, activeTabId: null } as never);
+    useNoteStore.setState({ offlineOwner: null, activeTabId: null, page: 1 } as never);
   });
 
   it("brings back notes created without network before loading the list", async () => {

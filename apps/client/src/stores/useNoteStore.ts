@@ -490,16 +490,26 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
   lastMove: null,
 
   hydrateOffline: async (cache) => {
-    const offlineNotes = await withDrafts(cache);
+    // The copy shows at once; pending drafts (in the vault, slow to open on
+    // a cold start) are laid on top once they are read.
     set({
       tabs: cache.tabs,
-      offlineNotes,
+      offlineNotes: cache.notes,
       offlineLists: cache.lists,
-      notes: Object.values(offlineNotes),
-      visibleNoteIds: (cache.lists.all ?? []).filter((id) => id in offlineNotes),
+      notes: Object.values(cache.notes),
+      visibleNoteIds: (cache.lists.all ?? []).filter((id) => id in cache.notes),
       listKey: null,
       offlineOwner: cache.userId,
     });
+    const typed = await withDrafts(cache);
+    const changed: Record<string, Note> = {};
+    for (const [id, note] of Object.entries(typed)) if (note !== cache.notes[id]) changed[id] = note;
+    if (Object.keys(changed).length === 0 || get().offlineOwner !== cache.userId) return;
+    set((s) => ({
+      offlineNotes: { ...s.offlineNotes, ...changed },
+      // Only notes still shown from the copy: fresher data replaced the rest.
+      notes: s.notes.map((n) => (n === cache.notes[n.id] && changed[n.id]) || n),
+    }));
   },
 
   refreshOffline: async (cache) => {
