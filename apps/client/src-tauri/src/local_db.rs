@@ -16,6 +16,35 @@ use std::path::Path;
 const MIGRATIONS: &[&str] = &[
     // 1: key/value settings of the local copy (e.g. the sync cursor).
     "CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);",
+    // 2: the user's spaces, tags and notes, as the sync API sends them.
+    "CREATE TABLE tabs (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        sort_order INTEGER NOT NULL
+     );
+     CREATE TABLE tags (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL
+     );
+     CREATE TABLE notes (
+        id TEXT PRIMARY KEY NOT NULL,
+        tab_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        language TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT,
+        version INTEGER NOT NULL,
+        is_favorite INTEGER NOT NULL,
+        favorited_at TEXT
+     );
+     CREATE INDEX notes_by_tab ON notes (tab_id, created_at);
+     CREATE TABLE note_tags (
+        note_id TEXT NOT NULL REFERENCES notes (id) ON DELETE CASCADE,
+        tag_id TEXT NOT NULL,
+        PRIMARY KEY (note_id, tag_id)
+     );
+     CREATE INDEX note_tags_by_tag ON note_tags (tag_id);",
 ];
 
 /// Opens (or creates) the encrypted database at `path` with `key` and brings
@@ -42,11 +71,30 @@ pub fn open(path: &Path, key: &[u8], key_is_new: bool) -> Result<Connection, Str
 
 /// Opens the file and checks that `key` decrypts it. SQLCipher only notices a
 /// wrong key on the first read, so the check reads the schema.
+///
+/// The key is passed in SQLCipher's raw-key form (`x'<hex>'`): it is already
+/// 32 random bytes, so the slow passphrase derivation (PBKDF2, meant for
+/// human passwords) is skipped and opening stays fast on phones.
 fn open_keyed(path: &Path, key: &[u8]) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
-    conn.key(None::<&str>, key, false)?;
+    conn.key(None::<&str>, raw_key(key).as_bytes(), false)?;
+    // Foreign keys are off by default in SQLite; note_tags relies on them.
+    conn.pragma_update(None, "foreign_keys", true)?;
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get::<_, i64>(0))?;
     Ok(conn)
+}
+
+/// `x'<hex>'`, SQLCipher's syntax for a raw 256-bit key. Wiped on drop.
+fn raw_key(key: &[u8]) -> zeroize::Zeroizing<String> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = zeroize::Zeroizing::new(String::with_capacity(key.len() * 2 + 3));
+    s.push_str("x'");
+    for byte in key {
+        s.push(HEX[(byte >> 4) as usize] as char);
+        s.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    s.push('\'');
+    s
 }
 
 /// A file that is not a database for this key: wrong key, or not SQLCipher.
@@ -97,7 +145,8 @@ fn migrate(conn: &Connection) -> Result<(), String> {
 }
 
 /// Schema version of an open database.
-pub fn schema_version(conn: &Connection) -> Result<i64, String> {
+#[cfg(test)]
+fn schema_version(conn: &Connection) -> Result<i64, String> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|e| format!("read schema version: {e}"))
 }
