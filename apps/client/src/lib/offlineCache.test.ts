@@ -8,7 +8,7 @@ vi.mock("../api/client", () => ({ apiClient: { get: vi.fn() } }));
 const user = { id: "u1", email: "a@b.c", name: "Ana" };
 
 /** A fake local database (local_store.rs) plus the old vault copy. */
-let db: { owner: string | null; profile: unknown; cursor: number; notes: Record<string, unknown> };
+let db: { owner: string | null; profile: unknown; cursor: number; complete?: boolean; notes: Record<string, unknown> };
 let vault: string | null;
 
 function emptyPage(cursor: number, extra: object = {}) {
@@ -32,15 +32,17 @@ beforeEach(() => {
       case "local_sync_cursor": return db.owner === a.userId ? db.cursor : 0;
       case "local_apply_changes": {
         claim(a.userId as string);
-        const page = a.page as { reset: boolean; cursor: number; notes: ReturnType<typeof syncNote>[]; deleted: { notes: string[] } };
-        if (page.reset) { db.notes = {}; db.cursor = 0; return 0; }
+        const page = a.page as { reset: boolean; hasMore: boolean; cursor: number; notes: ReturnType<typeof syncNote>[]; deleted: { notes: string[] } };
+        if (a.since !== db.cursor) throw new Error("page does not continue the copy");
+        if (page.reset) { db.notes = {}; db.cursor = 0; db.complete = false; return 0; }
         for (const n of page.notes) db.notes[n.id] = n;
         for (const id of page.deleted.notes) delete db.notes[id];
         db.cursor = page.cursor;
+        if (!page.hasMore) db.complete = true;
         return page.cursor;
       }
       case "local_load_copy": {
-        if (!db.owner || !db.profile || (a.userId && a.userId !== db.owner)) return null;
+        if (!db.owner || !db.profile || !db.complete || (a.userId && a.userId !== db.owner)) return null;
         const notes = Object.fromEntries(Object.entries(db.notes).map(([id, n]) => [id, { ...(n as object), tags: [] }]));
         return { userId: db.owner, user: db.profile, tabs: [{ id: "t1", name: "General" }], notes, lists: { all: Object.keys(db.notes), t1: Object.keys(db.notes) } };
       }
@@ -123,6 +125,40 @@ describe("offline copy", () => {
     await Promise.resolve();
 
     expect(vault).toBeNull();
+  });
+
+  it("a first sync cut short keeps opening the old copy, which is not deleted", async () => {
+    vault = JSON.stringify({ userId: "u1", user, tabs: [], notes: {}, lists: { all: [] } });
+    vi.mocked(apiClient.get)
+      .mockResolvedValueOnce(emptyPage(3, { hasMore: true, notes: [syncNote("a")] }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+    await expect(syncOfflineCache(user, () => true)).rejects.toThrow();
+
+    expect(await loadOfflineCache("u1")).toMatchObject({ userId: "u1", notes: {} });
+    await Promise.resolve();
+    expect(vault).not.toBeNull();
+  });
+
+  it("a page that arrives after signing out and in again is not applied", async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce(emptyPage(5, { notes: [syncNote("a")] }));
+    await syncOfflineCache(user, () => true);
+    vi.mocked(apiClient.get).mockImplementationOnce(async () => {
+      await clearOfflineCache();
+      return emptyPage(9, { notes: [syncNote("late")] });
+    });
+
+    await expect(syncOfflineCache(user, () => true)).rejects.toThrow();
+
+    expect(db.notes).toEqual({});
+  });
+
+  it("stops when the server says there is more but the cursor does not move", async () => {
+    vi.mocked(apiClient.get).mockResolvedValue(emptyPage(0, { hasMore: true }));
+
+    await syncOfflineCache(user, () => true);
+
+    expect(vi.mocked(apiClient.get)).toHaveBeenCalledTimes(1);
   });
 
   it("forgets the old copy of another account but keeps this account's", async () => {

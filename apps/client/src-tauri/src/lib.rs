@@ -98,15 +98,17 @@ async fn local_sync_cursor(app: tauri::AppHandle, user_id: String) -> Result<i64
     on_local_db(app, move |conn| local_store::cursor(conn, &user_id)).await
 }
 
-/// Applies one page of `GET /api/sync` to `user_id`'s local copy, all or
-/// nothing, and returns the new cursor (0 after a reset).
+/// Applies one page of `GET /api/sync?since=<since>` to `user_id`'s local
+/// copy, all or nothing, and returns the new cursor (0 after a reset). A page
+/// that does not continue the stored cursor is refused.
 #[tauri::command]
 async fn local_apply_changes(
     app: tauri::AppHandle,
     user_id: String,
+    since: i64,
     page: local_store::SyncPage,
 ) -> Result<i64, String> {
-    on_local_db(app, move |conn| local_store::apply(conn, &user_id, &page)).await
+    on_local_db(app, move |conn| local_store::apply(conn, &user_id, since, &page)).await
 }
 
 /// Keeps the signed-in user's profile with the local copy, to open offline.

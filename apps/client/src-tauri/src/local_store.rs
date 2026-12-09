@@ -16,6 +16,8 @@ use std::collections::HashMap;
 pub struct SyncPage {
     pub cursor: i64,
     #[serde(default)]
+    pub has_more: bool,
+    #[serde(default)]
     pub reset: bool,
     pub notes: Vec<SyncNote>,
     pub tabs: Vec<SyncTab>,
@@ -109,6 +111,9 @@ pub struct LocalTag {
 const OWNER: &str = "user_id";
 const CURSOR: &str = "cursor";
 const PROFILE: &str = "profile";
+/// Set once a sync reached the end (no more pages): until then the copy is
+/// partial and is not offered to open offline.
+const COMPLETE: &str = "complete";
 
 fn meta(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
     conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
@@ -156,12 +161,18 @@ pub fn cursor(conn: &Connection, user_id: &str) -> Result<i64, String> {
         .unwrap_or(0))
 }
 
-/// Applies one page of `GET /api/sync` atomically and returns the new cursor.
-/// On `reset` the copy is emptied and the cursor goes back to 0, so the next
-/// sync downloads everything again.
-pub fn apply(conn: &mut Connection, user_id: &str, page: &SyncPage) -> Result<i64, String> {
+/// Applies one page of `GET /api/sync`, asked with `since`, atomically and
+/// returns the new cursor. On `reset` the copy is emptied and the cursor goes
+/// back to 0, so the next sync downloads everything again.
+///
+/// A page asked from another cursor than the stored one (the copy was wiped
+/// or synced meanwhile) is refused: applying it would skip changes.
+pub fn apply(conn: &mut Connection, user_id: &str, since: i64, page: &SyncPage) -> Result<i64, String> {
     let tx = conn.transaction().map_err(err)?;
     claim(&tx, user_id).map_err(err)?;
+    if cursor(&tx, user_id)? != since {
+        return Err(format!("local database: page from {since} does not continue the local copy"));
+    }
     if page.reset {
         let profile = meta(&tx, PROFILE).map_err(err)?;
         clear(&tx).map_err(err)?;
@@ -225,6 +236,9 @@ pub fn apply(conn: &mut Connection, user_id: &str, page: &SyncPage) -> Result<i6
         tx.execute("DELETE FROM tags WHERE id = ?1", [id]).map_err(err)?;
     }
     set_meta(&tx, CURSOR, &page.cursor.to_string()).map_err(err)?;
+    if !page.has_more {
+        set_meta(&tx, COMPLETE, "1").map_err(err)?;
+    }
     tx.commit().map_err(err)?;
     Ok(page.cursor)
 }
@@ -238,13 +252,16 @@ pub fn save_profile(conn: &mut Connection, user_id: &str, profile: &serde_json::
 }
 
 /// `user_id`'s copy, or `None` when the database holds no copy of this user
-/// (another user's, or never synced, or no profile saved yet).
+/// (another user's, no profile saved, or no sync ever reached the end).
 /// With no `user_id`, whichever user's copy there is.
 pub fn load(conn: &Connection, user_id: Option<&str>) -> Result<Option<LocalCopy>, String> {
     let Some(owner) = meta(conn, OWNER).map_err(err)? else {
         return Ok(None);
     };
     if user_id.is_some_and(|id| id != owner) {
+        return Ok(None);
+    }
+    if meta(conn, COMPLETE).map_err(err)?.is_none() {
         return Ok(None);
     }
     let Some(profile) = meta(conn, PROFILE).map_err(err)? else {
@@ -381,7 +398,7 @@ mod tests {
         let mut db = TempDb::new();
         with_profile(&mut db, "u1");
 
-        assert_eq!(apply(db.conn(), "u1", &first_page()).unwrap(), 5);
+        assert_eq!(apply(db.conn(), "u1", 0, &first_page()).unwrap(), 5);
         let copy = load(db.conn(), Some("u1")).unwrap().expect("copy");
 
         assert_eq!(copy.user["name"], "Ana");
@@ -397,11 +414,11 @@ mod tests {
     fn a_later_page_updates_and_deletes() {
         let mut db = TempDb::new();
         with_profile(&mut db, "u1");
-        apply(db.conn(), "u1", &first_page()).unwrap();
+        apply(db.conn(), "u1", 0, &first_page()).unwrap();
 
         let mut edited = note("n1", "t2", "Uno editada", "2026-01-01T00:00:00Z", &[]);
         edited["version"] = 2.into();
-        apply(db.conn(), "u1", &page(serde_json::json!({
+        apply(db.conn(), "u1", 5, &page(serde_json::json!({
             "cursor": 9, "notes": [edited], "tabs": [], "tags": [],
             "deleted": {"notes": ["n2"], "tabs": ["t1"], "tags": ["g1"]},
         })))
@@ -420,14 +437,20 @@ mod tests {
     fn a_reset_empties_the_copy_and_starts_again_from_zero() {
         let mut db = TempDb::new();
         with_profile(&mut db, "u1");
-        apply(db.conn(), "u1", &first_page()).unwrap();
+        apply(db.conn(), "u1", 0, &first_page()).unwrap();
 
-        let cursor_after = apply(db.conn(), "u1", &page(serde_json::json!({
+        let cursor_after = apply(db.conn(), "u1", 5, &page(serde_json::json!({
             "cursor": 999, "reset": true, "notes": [], "tabs": [], "tags": [], "deleted": {},
         })))
         .unwrap();
 
         assert_eq!(cursor_after, 0);
+        assert_eq!(load(db.conn(), Some("u1")).unwrap(), None, "partial until downloaded again");
+
+        apply(db.conn(), "u1", 0, &page(serde_json::json!({
+            "cursor": 3, "notes": [], "tabs": [], "tags": [], "deleted": {},
+        })))
+        .unwrap();
         let copy = load(db.conn(), Some("u1")).unwrap().expect("profile kept");
         assert!(copy.notes.is_empty());
         assert!(copy.tabs.is_empty());
@@ -437,12 +460,12 @@ mod tests {
     fn another_users_copy_is_never_read_and_is_wiped_on_their_first_sync() {
         let mut db = TempDb::new();
         with_profile(&mut db, "u1");
-        apply(db.conn(), "u1", &first_page()).unwrap();
+        apply(db.conn(), "u1", 0, &first_page()).unwrap();
 
         assert_eq!(load(db.conn(), Some("u2")).unwrap(), None);
         assert_eq!(cursor(db.conn(), "u2").unwrap(), 0);
 
-        apply(db.conn(), "u2", &page(serde_json::json!({
+        apply(db.conn(), "u2", 0, &page(serde_json::json!({
             "cursor": 1, "notes": [], "tabs": [], "tags": [], "deleted": {},
         })))
         .unwrap();
@@ -453,16 +476,51 @@ mod tests {
     #[test]
     fn without_a_saved_profile_there_is_no_copy_to_open() {
         let mut db = TempDb::new();
-        apply(db.conn(), "u1", &first_page()).unwrap();
+        apply(db.conn(), "u1", 0, &first_page()).unwrap();
 
         assert_eq!(load(db.conn(), Some("u1")).unwrap(), None);
+    }
+
+    #[test]
+    fn a_copy_is_not_offered_until_a_sync_reached_the_end() {
+        let mut db = TempDb::new();
+        with_profile(&mut db, "u1");
+        assert_eq!(load(db.conn(), Some("u1")).unwrap(), None, "profile only");
+
+        let mut first = first_page();
+        first.has_more = true;
+        apply(db.conn(), "u1", 0, &first).unwrap();
+        assert_eq!(load(db.conn(), Some("u1")).unwrap(), None, "first of several pages");
+
+        apply(db.conn(), "u1", 5, &page(serde_json::json!({
+            "cursor": 6, "hasMore": false, "notes": [], "tabs": [], "tags": [], "deleted": {},
+        })))
+        .unwrap();
+        assert!(load(db.conn(), Some("u1")).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_page_that_does_not_continue_the_copy_is_refused() {
+        let mut db = TempDb::new();
+        with_profile(&mut db, "u1");
+        apply(db.conn(), "u1", 0, &first_page()).unwrap();
+        // Signed out and in again meanwhile: the copy starts over from 0.
+        wipe(db.conn()).unwrap();
+
+        let late = apply(db.conn(), "u1", 5, &page(serde_json::json!({
+            "cursor": 9, "notes": [note("n9", "t1", "Tarde", "2026-01-03T00:00:00Z", &[])],
+            "tabs": [], "tags": [], "deleted": {},
+        })));
+
+        assert!(late.is_err());
+        assert_eq!(cursor(db.conn(), "u1").unwrap(), 0);
     }
 
     #[test]
     fn wipe_leaves_nothing() {
         let mut db = TempDb::new();
         with_profile(&mut db, "u1");
-        apply(db.conn(), "u1", &first_page()).unwrap();
+        apply(db.conn(), "u1", 0, &first_page()).unwrap();
 
         wipe(db.conn()).unwrap();
 
@@ -474,11 +532,11 @@ mod tests {
     fn a_failed_page_changes_nothing() {
         let mut db = TempDb::new();
         with_profile(&mut db, "u1");
-        apply(db.conn(), "u1", &first_page()).unwrap();
+        apply(db.conn(), "u1", 0, &first_page()).unwrap();
         // Make the next page fail half-way: inserting a tag aborts.
         db.conn().execute_batch("CREATE TRIGGER boom BEFORE INSERT ON tags BEGIN SELECT RAISE(ABORT, 'boom'); END;").unwrap();
 
-        let result = apply(db.conn(), "u1", &page(serde_json::json!({
+        let result = apply(db.conn(), "u1", 5, &page(serde_json::json!({
             "cursor": 9, "notes": [], "tabs": [{"id": "t3", "name": "Nueva", "order": 2}],
             "tags": [{"id": "g2", "name": "x"}], "deleted": {"notes": ["n1"]},
         })));

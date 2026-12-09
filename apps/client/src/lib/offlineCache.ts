@@ -166,11 +166,14 @@ async function runSync(user: User, isCurrent: () => boolean): Promise<boolean> {
   let since = await write(() => invoke<number>("local_sync_cursor", { userId: user.id }));
   let changed = false;
   for (let pages = 0; pages < MAX_PAGES; pages++) {
-    const page = await apiClient.get<SyncPage>(`/api/sync?since=${since}`);
-    since = await write(() => invoke<number>("local_apply_changes", { userId: user.id, page }));
+    const asked = since;
+    const page = await apiClient.get<SyncPage>(`/api/sync?since=${asked}`);
+    // Refused if the copy was wiped or synced meanwhile (see local_store.rs).
+    since = await write(() => invoke<number>("local_apply_changes", { userId: user.id, since: asked, page }));
     changed ||= hasChanges(page);
     // After a reset the copy is empty and `since` is 0: download it all again.
-    if (!page.hasMore && !page.reset) break;
+    if (page.reset) continue;
+    if (!page.hasMore || since <= asked) break;
   }
   return changed;
 }
