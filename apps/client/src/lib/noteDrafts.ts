@@ -105,8 +105,13 @@ async function moveVaultDrafts(userId: string): Promise<void> {
   } catch {
     return; // Vault unreadable now: try again next time.
   }
+  const inDb = new Map<string, Record<string, string>>();
   for (const [id, draft] of Object.entries(vault)) {
     const ownerId = draft.ownerId ?? userId;
+    // eslint-disable-next-line react-doctor/async-await-in-loop -- one owner at a time, few drafts
+    if (!inDb.has(ownerId)) inDb.set(ownerId, (await invoke<Record<string, string>>("local_drafts", { userId: ownerId })) ?? {});
+    // Moved by an earlier attempt that stopped halfway: the database's is newer.
+    if (id in inDb.get(ownerId)!) continue;
     // eslint-disable-next-line react-doctor/async-await-in-loop -- one write at a time, few drafts
     await putDraft(ownerId, id, { ...draft, ownerId });
   }
@@ -212,6 +217,35 @@ export function patchDraft(noteId: string, patch: Partial<NoteDraft>, drop: (key
     if (stored.pendingDelete) return;
     const next: NoteDraft = { ...stored, ...patch };
     for (const key of drop) delete next[key];
+    if (hasPending(next)) await putDraft(userId, noteId, next);
+    else await invoke("local_delete_draft", { userId, noteId });
+  });
+}
+
+/**
+ * The note's text reached the server: the entry keeps only its move and
+ * favorite still to send, and is removed when there are none.
+ */
+export function textSent(noteId: string): Promise<void> {
+  return patchDraft(noteId, { textUnchanged: true }, ["pendingCreate", "recoverAsCopy"]);
+}
+
+/**
+ * A move or favorite reached the server: each is forgotten only if it is
+ * still the one sent, so a newer change saved meanwhile is kept.
+ */
+export function stepSent(
+  noteId: string,
+  sent: { pendingMove?: { tabId: string }; pendingFavorite?: { isFavorite: boolean } },
+): Promise<void> {
+  return enqueue(async () => {
+    const userId = owner;
+    if (!userId) return;
+    const stored = (await readDrafts())[noteId];
+    if (!stored || stored.pendingDelete) return;
+    const next: NoteDraft = { ...stored };
+    if (sent.pendingMove && next.pendingMove?.tabId === sent.pendingMove.tabId) delete next.pendingMove;
+    if (sent.pendingFavorite && next.pendingFavorite?.isFavorite === sent.pendingFavorite.isFavorite) delete next.pendingFavorite;
     if (hasPending(next)) await putDraft(userId, noteId, next);
     else await invoke("local_delete_draft", { userId, noteId });
   });

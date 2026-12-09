@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { Note, Tab } from "../types";
 import { apiClient, ApiClientError, NetworkError } from "../api/client";
-import { deleteDraft, loadDraft, loadDrafts, patchDraft, saveDraft, savePendingChange, setDraftsOwner, type DraftInput, type NoteDraft } from "../lib/noteDrafts";
+import { deleteDraft, loadDraft, loadDrafts, patchDraft, saveDraft, savePendingChange, setDraftsOwner, stepSent, textSent, type DraftInput, type NoteDraft } from "../lib/noteDrafts";
 import { newNoteId } from "../lib/newId";
 import { useConnectivityStore } from "./useConnectivityStore";
 import type { OfflineCache } from "../lib/offlineCache";
@@ -493,11 +493,11 @@ async function sendMoveAndFavorite(id: string, draft: NoteDraft): Promise<boolea
   try {
     if (draft.pendingMove) {
       await apiClient.put(`/api/notes/${id}/tab`, { tabId: draft.pendingMove.tabId });
-      await patchDraft(id, {}, ["pendingMove"]);
+      await stepSent(id, { pendingMove: draft.pendingMove });
     }
     if (draft.pendingFavorite) {
       await apiClient.put(`/api/notes/${id}/favorite`, { isFavorite: draft.pendingFavorite.isFavorite });
-      await patchDraft(id, {}, ["pendingFavorite"]);
+      await stepSent(id, { pendingFavorite: draft.pendingFavorite });
     }
   } catch (err) {
     if (err instanceof ApiClientError && (err.statusCode === 404 || err.statusCode === 403)) {
@@ -506,7 +506,6 @@ async function sendMoveAndFavorite(id: string, draft: NoteDraft): Promise<boolea
     }
     return false;
   }
-  await deleteDraft(id).catch(() => undefined);
   return true;
 }
 
@@ -883,7 +882,8 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         }));
         throw err;
       }
-      await deleteDraft(id).catch(() => undefined);
+      // A move or favorite still pending stays for the next sync.
+      await textSent(id).catch(() => undefined);
       const version = response?.version;
       if (version !== undefined) {
         set((s) => ({
@@ -914,7 +914,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
           const { [id]: _resolved, ...conflicts } = s.conflicts;
           return { conflicts, notes: s.notes.map((n) => (n.id === id ? { ...n, ...note } : n)) };
         });
-        return deleteDraft(id).catch(() => undefined);
+        return textSent(id).catch(() => undefined);
       };
       const markCopied = () =>
         set((s) => ({ conflicts: { ...s.conflicts, [id]: { ...s.conflicts[id], copied: true } } }));
@@ -1015,28 +1015,33 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     const destTab = tabs.find((t) => t.id === tabId);
     const destTabName = destTab?.name ?? "";
 
-    // A note not uploaded yet takes the space in its pending creation.
-    let keptOnDevice = !!get().unsyncedNotes[noteId];
-    if (!keptOnDevice) {
-      try {
-        await apiClient.put(`/api/notes/${noteId}/tab`, { tabId });
-        // Sent: a move left pending earlier must not undo it later.
-        await patchDraft(noteId, {}, ["pendingMove"]).catch(() => undefined);
-      } catch (err) {
-        if (!isUnreachable(err) || !note) {
-          // Surface to the existing error banner (rendered in MainLayout) and
-          // re-throw so callers (e.g. UndoMoveToast) can react with context-
-          // specific feedback ("No se pudo deshacer el movimiento"). We do NOT
-          // commit `lastMove` here — that would be a misleading success toast.
-          set({ error: "No se pudo mover la nota" });
-          throw new Error("No se pudo mover la nota");
+    // In the note's queue, so a sync sending this note runs before or after
+    // the move, never in between.
+    const keptOnDevice = await runForNote(noteId, async () => {
+      // A note not uploaded yet takes the space in its pending creation.
+      let kept = !!get().unsyncedNotes[noteId];
+      if (!kept) {
+        try {
+          await apiClient.put(`/api/notes/${noteId}/tab`, { tabId });
+          // Sent: a move left pending earlier must not undo it later.
+          await patchDraft(noteId, {}, ["pendingMove"]).catch(() => undefined);
+        } catch (err) {
+          if (!isUnreachable(err) || !note) {
+            // Surface to the existing error banner (rendered in MainLayout) and
+            // re-throw so callers (e.g. UndoMoveToast) can react with context-
+            // specific feedback ("No se pudo deshacer el movimiento"). We do NOT
+            // commit `lastMove` here — that would be a misleading success toast.
+            set({ error: "No se pudo mover la nota" });
+            throw new Error("No se pudo mover la nota");
+          }
+          kept = true;
         }
-        keptOnDevice = true;
       }
-    }
-    if (keptOnDevice && note) {
       // Without network: the move waits on this device for the next sync.
-      await savePendingChange(noteId, { pendingMove: { tabId } }, currentText(note));
+      if (kept && note) await savePendingChange(noteId, { pendingMove: { tabId } }, currentText(note));
+      return kept;
+    });
+    if (keptOnDevice && note) {
       const moved = (n: Note): Note => (n.id === noteId ? { ...n, tabId } : n);
       set((s) => ({
         lastMove: { noteId, sourceTabId, destTabName },
@@ -1154,9 +1159,10 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
                     content: draft.content,
                     tagNames: draft.tagNames,
                   });
-                  await deleteDraft(id).catch(() => undefined);
                   set((s) => ({ notes: s.notes.map((n) => (n.id === id ? { ...n, ...theirs } : n)) }));
-                  return true;
+                  // The text is settled as a copy; a move or favorite still goes.
+                  await textSent(id);
+                  return await sendMoveAndFavorite(id, draft);
                 }
                 if (draft.recoverAsCopy && err instanceof ApiClientError && err.statusCode === 404) {
                   // Uploaded from here, then trashed or deleted elsewhere
@@ -1193,12 +1199,8 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
                   ),
                 }));
               }
-              if (!draft.pendingMove && !draft.pendingFavorite) {
-                await deleteDraft(id).catch(() => undefined);
-                return true;
-              }
               // The text is sent; a later failure must not send it again.
-              await patchDraft(id, { textUnchanged: true, ...(version !== undefined ? { baseVersion: version } : {}) });
+              await textSent(id);
               return await sendMoveAndFavorite(id, draft);
             }).catch(() => false);
             if (reached) pushed += 1;
@@ -1217,18 +1219,22 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
   toggleFavorite: async (noteId) => {
     const note = get().notes.find((n) => n.id === noteId);
     const isFavorite = !note?.isFavorite;
-    let updated: { isFavorite: boolean; favoritedAt: string | null };
-    try {
-      // The wanted value, not a toggle: safe to send again after a lost answer.
-      if (get().unsyncedNotes[noteId]) throw new TypeError("Not uploaded yet");
-      updated = await apiClient.put<ApiFavoriteResponse>(`/api/notes/${noteId}/favorite`, { isFavorite });
-      await patchDraft(noteId, {}, ["pendingFavorite"]).catch(() => undefined);
-    } catch (err) {
-      if (!note || !(err instanceof TypeError || isUnreachable(err))) throw err;
-      // Without network: the favorite waits on this device for the next sync.
-      updated = { isFavorite, favoritedAt: isFavorite ? new Date().toISOString() : null };
-      await savePendingChange(noteId, { pendingFavorite: updated }, currentText(note));
-    }
+    // In the note's queue, so a sync sending this note runs before or after.
+    const updated = await runForNote(noteId, async (): Promise<{ isFavorite: boolean; favoritedAt: string | null }> => {
+      try {
+        // The wanted value, not a toggle: safe to send again after a lost answer.
+        if (get().unsyncedNotes[noteId]) throw new TypeError("Not uploaded yet");
+        const sent = await apiClient.put<ApiFavoriteResponse>(`/api/notes/${noteId}/favorite`, { isFavorite });
+        await patchDraft(noteId, {}, ["pendingFavorite"]).catch(() => undefined);
+        return sent;
+      } catch (err) {
+        if (!note || !(err instanceof TypeError || isUnreachable(err))) throw err;
+        // Without network: the favorite waits on this device for the next sync.
+        const kept = { isFavorite, favoritedAt: isFavorite ? new Date().toISOString() : null };
+        await savePendingChange(noteId, { pendingFavorite: kept }, currentText(note));
+        return kept;
+      }
+    });
     const favorite = (n: Note): Note =>
       n.id === noteId ? { ...n, isFavorite: updated.isFavorite, favoritedAt: updated.favoritedAt } : n;
     set((s) => ({

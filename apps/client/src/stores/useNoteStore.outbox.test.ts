@@ -9,7 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { draftCommand, skipVaultMove } from "../test/localDrafts";
 import { useNoteStore } from "./useNoteStore";
 import { useConnectivityStore } from "./useConnectivityStore";
-import { loadDrafts } from "../lib/noteDrafts";
+import { loadDrafts, savePendingChange } from "../lib/noteDrafts";
 
 interface Call { method: string; url: string; body?: Record<string, unknown> }
 
@@ -134,6 +134,66 @@ describe("changes to server notes without network", () => {
     expect(stored()).toEqual({});
   });
 
+  it("a text saved once the network is back keeps the move and favorite still pending", async () => {
+    await useNoteStore.getState().moveNoteToTab("s1", "t2");
+    await useNoteStore.getState().toggleFavorite("s1");
+    online = true;
+    handler = (c) => (c.method === "GET" ? { status: 200, body: { ...SERVER_NOTE, version: 4 } } : undefined);
+
+    await useNoteStore.getState().updateNote("s1", { title: "Compras", content: "<p>leche</p>" });
+
+    expect(stored().s1).toMatchObject({ pendingMove: { tabId: "t2" }, pendingFavorite: { isFavorite: true }, textUnchanged: true });
+    await sync();
+    expect(writes().map((c) => c.url)).toEqual(["/api/notes/s1/tab", "/api/notes/s1/favorite"]);
+    expect(stored()).toEqual({});
+  });
+
+  it("a text that conflicts becomes a copy, and the move still reaches the server", async () => {
+    await useNoteStore.getState().moveNoteToTab("s1", "t2");
+    await useNoteStore.getState().updateNote("s1", { title: "Compras", content: "<p>mía</p>" }).catch(() => undefined);
+    handler = (c) => {
+      if (c.method === "PUT" && c.url === "/api/notes/s1") return { status: 409, body: { current: { ...SERVER_NOTE, content: "<p>suya</p>", version: 5 } } };
+      if (c.method === "POST") return { status: 201, body: { id: "copy", version: 1, created: true } };
+      return undefined;
+    };
+
+    await sync();
+    expect(writes().map((c) => `${c.method} ${c.url}`)).toEqual(["PUT /api/notes/s1", "POST /api/notes", "PUT /api/notes/s1/tab"]);
+    expect(stored()).toEqual({});
+  });
+
+  it("a favorite changed while the move is being sent is not lost", async () => {
+    await useNoteStore.getState().moveNoteToTab("s1", "t2");
+    handler = (c) => {
+      if (c.url.endsWith("/tab")) {
+        void savePendingChange("s1", { pendingFavorite: { isFavorite: true, favoritedAt: "x" } }, { title: "Compras", content: "", tagNames: [] });
+      }
+      return undefined;
+    };
+
+    await sync();
+    await useNoteStore.getState().syncDrafts();
+
+    expect(calls.some((c) => c.url.endsWith("/favorite"))).toBe(true);
+    expect(stored()).toEqual({});
+  });
+
+  it("a newer move saved while an older one is being sent is sent too", async () => {
+    await useNoteStore.getState().moveNoteToTab("s1", "t2");
+    handler = (c) => {
+      if (c.url.endsWith("/tab") && c.body?.tabId === "t2") {
+        void savePendingChange("s1", { pendingMove: { tabId: "t1" } }, { title: "Compras", content: "", tagNames: [] });
+      }
+      return undefined;
+    };
+
+    await sync();
+    await useNoteStore.getState().syncDrafts();
+
+    expect(writes().filter((c) => c.url.endsWith("/tab")).map((c) => c.body?.tabId)).toEqual(["t2", "t1"]);
+    expect(stored()).toEqual({});
+  });
+
   it("with network, a move is sent at once and nothing stays pending", async () => {
     online = true;
     handler = (c) => (c.method === "GET" ? { status: 200, body: { items: [], totalCount: 0, page: 1, pageSize: 20 } } : undefined);
@@ -167,6 +227,26 @@ describe("drafts kept by versions up to 0.5.x", () => {
     expect(vault).toBeNull();
     await loadDrafts();
     expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "load_note_drafts")).toHaveLength(1);
+  });
+
+  it("a move that stopped halfway does not overwrite what is already in the database", async () => {
+    localStorage.removeItem("notes.draftsMoved");
+    db = JSON.stringify({ a: { title: "más nueva", content: "", tagNames: [], ownerId: "me", savedAt: "" } });
+    let vault: string | null = JSON.stringify({
+      a: { title: "vieja", content: "", tagNames: [], ownerId: "me", savedAt: "" },
+      b: { title: "otra", content: "", tagNames: [], ownerId: "me", savedAt: "" },
+    });
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "load_note_drafts") return vault;
+      if (cmd === "delete_note_drafts") { vault = null; return undefined; }
+      const fromDb = draftCommand(cmd, args, { get: () => db, set: (v) => { db = v; } });
+      return fromDb ? fromDb.value : null;
+    });
+
+    await loadDrafts();
+
+    expect(stored().a.title).toBe("más nueva");
+    expect(stored().b.title).toBe("otra");
   });
 
   it("a vault that cannot be read now is tried again later", async () => {
