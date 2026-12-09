@@ -53,10 +53,19 @@ pub fn obtain_vault_key(store: &dyn SecretStore) -> Result<VaultKey, String> {
 /// Service and account under which the vault key is stored in the OS
 /// secure store.
 const KEY_SERVICE: &str = "dev.donduque.notes";
-const KEY_ACCOUNT: &str = "vault-key";
 
-/// The platform's secure store, through `keyring-core`.
-pub struct OsSecretStore;
+/// One secret in the platform's secure store, through `keyring-core`.
+pub struct OsSecretStore {
+    account: &'static str,
+}
+
+impl OsSecretStore {
+    /// Key of the Stronghold vault (refresh token, drafts, offline copy).
+    pub const VAULT: OsSecretStore = OsSecretStore { account: "vault-key" };
+    /// Key of the local notes database. Separate from the vault's, so that
+    /// losing one never makes the other unreadable.
+    pub const LOCAL_DB: OsSecretStore = OsSecretStore { account: "local-db-key" };
+}
 
 /// Runs `f`, turning a panic into an error. Store backends call into native
 /// code (JNI, D-Bus, Keychain); a panic there would otherwise abort the app
@@ -141,25 +150,25 @@ fn open_platform_store() -> Result<PlatformStore, String> {
         .map_err(|e| format!("open OS secure store: {e}"))
 }
 
-fn key_entry() -> Result<keyring_core::Entry, String> {
+fn key_entry(account: &str) -> Result<keyring_core::Entry, String> {
     ensure_default_store()?;
-    keyring_core::Entry::new(KEY_SERVICE, KEY_ACCOUNT).map_err(|e| format!("vault key entry: {e}"))
+    keyring_core::Entry::new(KEY_SERVICE, account).map_err(|e| format!("{account} entry: {e}"))
 }
 
 impl SecretStore for OsSecretStore {
     fn load(&self) -> Result<Option<Vec<u8>>, String> {
-        without_panic("read vault key", || match key_entry()?.get_secret() {
+        without_panic("read secure store key", || match key_entry(self.account)?.get_secret() {
             Ok(secret) => Ok(Some(secret)),
             Err(keyring_core::Error::NoEntry) => Ok(None),
-            Err(e) => Err(format!("read vault key: {e}")),
+            Err(e) => Err(format!("read {}: {e}", self.account)),
         })
     }
 
     fn save(&self, secret: &[u8]) -> Result<(), String> {
-        without_panic("store vault key", || {
-            key_entry()?
+        without_panic("store secure store key", || {
+            key_entry(self.account)?
                 .set_secret(secret)
-                .map_err(|e| format!("store vault key: {e}"))
+                .map_err(|e| format!("store {}: {e}", self.account))
         })
     }
 }

@@ -5,6 +5,8 @@ use std::sync::{
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_stronghold::stronghold::Stronghold;
 
+mod local_db;
+mod local_store;
 mod oauth_loopback;
 mod vault;
 mod vault_key;
@@ -40,13 +42,95 @@ fn get_stronghold(app: &tauri::AppHandle) -> Result<&Stronghold, String> {
     // Per-install key from the OS secure store; no fallback key. If the
     // store is unavailable this errors, the token is not persisted and the
     // session lives in memory only.
-    let key = vault_key::obtain_vault_key(&vault_key::OsSecretStore)?;
+    let key = vault_key::obtain_vault_key(&vault_key::OsSecretStore::VAULT)?;
     let sh = vault::open_vault(&snapshot_path, &key)?;
     app.manage(sh);
     Ok(app
         .try_state::<Stronghold>()
         .ok_or_else(|| "failed to manage Stronghold".to_string())?
         .inner())
+}
+
+/// The encrypted local notes database, opened on first use. Its key lives in
+/// the OS secure store; with no secure store there is no local database.
+fn with_local_db<T>(
+    app: &tauri::AppHandle,
+    f: impl FnOnce(&mut rusqlite::Connection) -> Result<T, String>,
+) -> Result<T, String> {
+    struct LocalDb(std::sync::Mutex<rusqlite::Connection>);
+
+    static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if app.try_state::<LocalDb>().is_none() {
+        let _init = INIT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if app.try_state::<LocalDb>().is_none() {
+            let path = app
+                .path()
+                .app_local_data_dir()
+                .map_err(|e| format!("resolve app_local_data_dir: {e}"))?
+                .join("notes.db");
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("create data dir: {e}"))?;
+            }
+            let key = vault_key::obtain_vault_key(&vault_key::OsSecretStore::LOCAL_DB)?;
+            let conn = local_db::open(&path, &key.bytes, key.is_new)?;
+            app.manage(LocalDb(std::sync::Mutex::new(conn)));
+        }
+    }
+    let db = app.state::<LocalDb>();
+    let mut conn = db.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    f(&mut conn)
+}
+
+/// Runs `f` on the local database off the async workers (SQLite blocks).
+async fn on_local_db<T: Send + 'static>(
+    app: tauri::AppHandle,
+    f: impl FnOnce(&mut rusqlite::Connection) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || with_local_db(&app, f))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The change number `user_id`'s local copy is complete up to (0: none yet):
+/// the `since` of the next `GET /api/sync`.
+#[tauri::command]
+async fn local_sync_cursor(app: tauri::AppHandle, user_id: String) -> Result<i64, String> {
+    on_local_db(app, move |conn| local_store::cursor(conn, &user_id)).await
+}
+
+/// Applies one page of `GET /api/sync?since=<since>` to `user_id`'s local
+/// copy, all or nothing, and returns the new cursor (0 after a reset). A page
+/// that does not continue the stored cursor is refused.
+#[tauri::command]
+async fn local_apply_changes(
+    app: tauri::AppHandle,
+    user_id: String,
+    since: i64,
+    page: local_store::SyncPage,
+) -> Result<i64, String> {
+    on_local_db(app, move |conn| local_store::apply(conn, &user_id, since, &page)).await
+}
+
+/// Keeps the signed-in user's profile with the local copy, to open offline.
+#[tauri::command]
+async fn local_save_profile(app: tauri::AppHandle, user_id: String, profile: serde_json::Value) -> Result<(), String> {
+    on_local_db(app, move |conn| local_store::save_profile(conn, &user_id, &profile)).await
+}
+
+/// The local copy (profile, spaces, notes, lists), or `null` when there is
+/// none for `user_id` (or for anyone, when `user_id` is omitted).
+#[tauri::command]
+async fn local_load_copy(
+    app: tauri::AppHandle,
+    user_id: Option<String>,
+) -> Result<Option<local_store::LocalCopy>, String> {
+    on_local_db(app, move |conn| local_store::load(conn, user_id.as_deref())).await
+}
+
+/// Empties the local database (sign-out).
+#[tauri::command]
+async fn local_wipe(app: tauri::AppHandle) -> Result<(), String> {
+    on_local_db(app, |conn| local_store::wipe(conn)).await
 }
 
 /// Saves the refresh token in the encrypted Stronghold vault.
@@ -219,6 +303,11 @@ pub fn run() {
             save_offline_cache,
             load_offline_cache,
             delete_offline_cache,
+            local_sync_cursor,
+            local_apply_changes,
+            local_save_profile,
+            local_load_copy,
+            local_wipe,
             hide_to_tray,
             exit_app,
             oauth_loopback::start_oauth_loopback

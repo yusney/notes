@@ -88,14 +88,19 @@ public sealed class UserDeletionIntegrityTests
             var keptTag = Tag.Create(ownerId, "kept");
             var orphanTag = Tag.Create(orphanOwnerId, "orphan");
 
-            db.Users.Add(User.CreateLocal(ownerId, new Email($"owner-{ownerId:N}@example.com"), "Owner", "$2b$12$fakehash"));
-            db.Tags.AddRange(keptTag, orphanTag);
             db.PasswordResetTokens.Add(PasswordResetToken.Create(ownerId).Token);
             db.PasswordResetTokens.Add(PasswordResetToken.Create(orphanOwnerId).Token);
             await db.SaveChangesAsync();
 
-            // Tabs and Notes are written with SQL: the current model has
-            // columns (e.g. DeletedAt) that this older schema does not.
+            // Users, Tags, Tabs and Notes are written with SQL: the current
+            // model has columns (e.g. DeletedAt, ChangeSeq, SyncSeq) that this
+            // older schema does not.
+            await db.Database.ExecuteSqlAsync(
+                $"INSERT INTO \"Users\" (\"Id\", \"Email\", \"DisplayName\", \"PasswordHash\", \"Provider\", \"CreatedAt\") VALUES ({ownerId}, {$"owner-{ownerId:N}@example.com"}, 'Owner', '$2b$12$fakehash', 'Local', {DateTime.UtcNow})");
+            await db.Database.ExecuteSqlAsync(
+                $"INSERT INTO \"Tags\" (\"Id\", \"UserId\", \"Name\", \"CreatedAt\") VALUES ({keptTag.Id}, {ownerId}, {keptTag.Name}, {DateTime.UtcNow})");
+            await db.Database.ExecuteSqlAsync(
+                $"INSERT INTO \"Tags\" (\"Id\", \"UserId\", \"Name\", \"CreatedAt\") VALUES ({orphanTag.Id}, {orphanOwnerId}, {orphanTag.Name}, {DateTime.UtcNow})");
             var tabId = Guid.NewGuid();
             noteId = Guid.NewGuid();
             await db.Database.ExecuteSqlAsync(

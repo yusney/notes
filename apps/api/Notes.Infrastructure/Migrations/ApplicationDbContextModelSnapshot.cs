@@ -43,6 +43,9 @@ namespace Notes.Infrastructure.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<long>("ChangeSeq")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("Content")
                         .HasColumnType("text");
 
@@ -106,6 +109,8 @@ namespace Notes.Infrastructure.Migrations
 
                     b.HasIndex("UserId")
                         .HasDatabaseName("IX_Notes_UserId");
+
+                    b.HasIndex("UserId", "ChangeSeq");
 
                     b.HasIndex("UserId", "IsFavorite")
                         .HasDatabaseName("IX_Notes_UserId_IsFavorite");
@@ -262,10 +267,45 @@ namespace Notes.Infrastructure.Migrations
                     b.ToTable("SharedLinks", (string)null);
                 });
 
+            modelBuilder.Entity("Notes.Domain.Entities.SyncTombstone", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("ChangeSeq")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("EntityId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EntityType")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "ChangeSeq");
+
+                    b.ToTable("SyncTombstones", (string)null);
+                });
+
             modelBuilder.Entity("Notes.Domain.Entities.Tab", b =>
                 {
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
+
+                    b.Property<long>("ChangeSeq")
+                        .HasColumnType("bigint");
 
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");
@@ -289,6 +329,8 @@ namespace Notes.Infrastructure.Migrations
                     b.HasIndex("UserId")
                         .HasDatabaseName("IX_Tabs_UserId");
 
+                    b.HasIndex("UserId", "ChangeSeq");
+
                     b.HasIndex("UserId", "Name")
                         .IsUnique()
                         .HasDatabaseName("IX_Tabs_UserId_Name")
@@ -301,6 +343,9 @@ namespace Notes.Infrastructure.Migrations
                 {
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
+
+                    b.Property<long>("ChangeSeq")
+                        .HasColumnType("bigint");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -317,6 +362,8 @@ namespace Notes.Infrastructure.Migrations
 
                     b.HasIndex("UserId")
                         .HasDatabaseName("IX_Tags_UserId");
+
+                    b.HasIndex("UserId", "ChangeSeq");
 
                     b.HasIndex("UserId", "Name")
                         .IsUnique()
@@ -350,6 +397,9 @@ namespace Notes.Infrastructure.Migrations
                     b.Property<string>("ProviderId")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<long>("SyncSeq")
+                        .HasColumnType("bigint");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");

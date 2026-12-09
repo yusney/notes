@@ -10,6 +10,11 @@ internal sealed class TabConfiguration : IEntityTypeConfiguration<Tab>
     {
         builder.ToTable("Tabs");
 
+        // Number of the last change in the owner's change sequence (see
+        // ApplicationDbContext.StampChanges); devices sync from it.
+        builder.Property<long>(SyncColumns.ChangeSeq);
+        builder.HasIndex("UserId", SyncColumns.ChangeSeq);
+
         builder.HasKey(t => t.Id);
 
         builder.Property(t => t.Id)

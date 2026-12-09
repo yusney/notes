@@ -67,7 +67,7 @@ describe("bundle assertions (REQ-PERF-09, T8)", () => {
 
   it("main entry chunk gzip ≤400 KB (REQ-PERF-09 acceptance)", () => {
     const chunks = listChunks();
-    const entry = chunks.find((f) => f.startsWith("index-") && /-\w+\.js$/.test(f));
+    const entry = chunks.find((f) => f.startsWith("index-") && /-[\w-]+\.js$/.test(f));
     expect(entry).toBeDefined();
     const gz = gzipSize(join(DIST_DIR, entry!));
     // Acceptance: main JS bundle gzip ≤400 KB. Actual measurement
@@ -77,7 +77,7 @@ describe("bundle assertions (REQ-PERF-09, T8)", () => {
 
   it("Login route chunk is under 300 KB raw", () => {
     const chunks = listChunks();
-    const login = chunks.find((f) => f.startsWith("LoginPage-") && /-\w+\.js$/.test(f));
+    const login = chunks.find((f) => f.startsWith("LoginPage-") && /-[\w-]+\.js$/.test(f));
     expect(login, "expected LoginPage route chunk").toBeDefined();
     const raw = rawSize(join(DIST_DIR, login!));
     expect(raw, `LoginPage raw = ${raw} bytes`).toBeLessThanOrEqual(300 * 1024);

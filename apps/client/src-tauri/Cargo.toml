@@ -51,6 +51,10 @@ tauri-plugin-opener = "2"
 tauri-plugin-deep-link = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Encrypted local database of notes (see src/local_db.rs). SQLCipher and the
+# OpenSSL it encrypts with are compiled from source for every target, so no
+# system library is needed on any platform (Android included).
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
 
 # Desktop-only Tauri features — declared per-target so Android/iOS
 # builds don't inherit them.

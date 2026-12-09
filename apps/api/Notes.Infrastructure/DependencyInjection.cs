@@ -36,6 +36,7 @@ public static class DependencyInjection
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<ITabRepository, TabRepository>();
         services.AddScoped<ITrashRepository, TrashRepository>();
+        services.AddScoped<Notes.Application.Features.Sync.ISyncReader, SyncReader>();
         services.AddScoped<INoteRepository, NoteRepository>();
         services.AddScoped<ITagRepository, TagRepository>();
         services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();

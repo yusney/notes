@@ -22,7 +22,6 @@ const CACHE: OfflineCache = {
     c: note("c", "t2", "<p>texto de c</p>"),
   },
   lists: { all: ["a", "b", "c"], t1: ["b", "a"], t2: ["c"] },
-  savedAt: "",
 };
 
 let drafts: string | null;
