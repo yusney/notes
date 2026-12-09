@@ -129,11 +129,19 @@ fn set_meta(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Deletes every row: notes, spaces, tags and settings.
-fn clear(conn: &Connection) -> rusqlite::Result<()> {
+/// Deletes the synced copy: notes, spaces, tags and settings. Pending
+/// changes made on this device are kept.
+fn clear_copy(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "DELETE FROM note_tags; DELETE FROM notes; DELETE FROM tags; DELETE FROM tabs; DELETE FROM meta;",
     )
+}
+
+/// Deletes every row, pending changes included.
+fn clear(conn: &Connection) -> rusqlite::Result<()> {
+    clear_copy(conn)?;
+    conn.execute("DELETE FROM note_drafts", [])?;
+    Ok(())
 }
 
 /// Makes the database `user_id`'s: another user's data is wiped first.
@@ -175,7 +183,8 @@ pub fn apply(conn: &mut Connection, user_id: &str, since: i64, page: &SyncPage) 
     }
     if page.reset {
         let profile = meta(&tx, PROFILE).map_err(err)?;
-        clear(&tx).map_err(err)?;
+        // The server starts over; what this device has not uploaded yet stays.
+        clear_copy(&tx).map_err(err)?;
         set_meta(&tx, OWNER, user_id).map_err(err)?;
         if let Some(profile) = profile {
             set_meta(&tx, PROFILE, &profile).map_err(err)?;
@@ -327,9 +336,45 @@ pub fn load(conn: &Connection, user_id: Option<&str>) -> Result<Option<LocalCopy
     Ok(Some(LocalCopy { user_id: owner, user, tabs, notes, lists }))
 }
 
-/// Empties the database (sign-out).
+/// Empties the database (sign-out), pending changes included.
 pub fn wipe(conn: &Connection) -> Result<(), String> {
     clear(conn).map_err(err)
+}
+
+// ─── Pending changes (outbox) ────────────────────────────────────────────────
+
+/// `user_id`'s pending changes by note id (JSON as the app saved it); none
+/// when the database is another user's.
+pub fn drafts(conn: &Connection, user_id: &str) -> Result<HashMap<String, String>, String> {
+    if meta(conn, OWNER).map_err(err)?.as_deref() != Some(user_id) {
+        return Ok(HashMap::new());
+    }
+    conn.prepare("SELECT note_id, draft FROM note_drafts")
+        .and_then(|mut s| {
+            s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<HashMap<_, _>>>()
+        })
+        .map_err(err)
+}
+
+/// Keeps (or replaces) the pending change of one note for `user_id`.
+pub fn put_draft(conn: &mut Connection, user_id: &str, note_id: &str, draft: &str) -> Result<(), String> {
+    let tx = conn.transaction().map_err(err)?;
+    claim(&tx, user_id).map_err(err)?;
+    tx.execute(
+        "INSERT INTO note_drafts (note_id, draft) VALUES (?1, ?2)
+         ON CONFLICT (note_id) DO UPDATE SET draft = excluded.draft",
+        [note_id, draft],
+    )
+    .map_err(err)?;
+    tx.commit().map_err(err)
+}
+
+/// Forgets the pending change of one note (uploaded, or dropped).
+pub fn delete_draft(conn: &Connection, note_id: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM note_drafts WHERE note_id = ?1", [note_id])
+        .map(|_| ())
+        .map_err(err)
 }
 
 #[cfg(test)]
@@ -514,6 +559,50 @@ mod tests {
 
         assert!(late.is_err());
         assert_eq!(cursor(db.conn(), "u1").unwrap(), 0);
+    }
+
+    #[test]
+    fn pending_changes_are_kept_per_note_and_belong_to_their_user() {
+        let mut db = TempDb::new();
+        with_profile(&mut db, "u1");
+
+        put_draft(db.conn(), "u1", "n1", r#"{"title":"a"}"#).unwrap();
+        put_draft(db.conn(), "u1", "n1", r#"{"title":"b"}"#).unwrap();
+        put_draft(db.conn(), "u1", "n2", r#"{"pendingDelete":true}"#).unwrap();
+        delete_draft(db.conn(), "n2").unwrap();
+
+        let saved = drafts(db.conn(), "u1").unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved["n1"], r#"{"title":"b"}"#);
+        assert!(drafts(db.conn(), "u2").unwrap().is_empty(), "never another user's");
+    }
+
+    #[test]
+    fn a_reset_keeps_the_changes_not_uploaded_yet() {
+        let mut db = TempDb::new();
+        with_profile(&mut db, "u1");
+        apply(db.conn(), "u1", 0, &first_page()).unwrap();
+        put_draft(db.conn(), "u1", "n1", r#"{"title":"sin conexión"}"#).unwrap();
+
+        apply(db.conn(), "u1", 5, &page(serde_json::json!({
+            "cursor": 9, "reset": true, "notes": [], "tabs": [], "tags": [], "deleted": {},
+        })))
+        .unwrap();
+
+        assert_eq!(drafts(db.conn(), "u1").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn another_user_and_sign_out_take_the_pending_changes_with_them() {
+        let mut db = TempDb::new();
+        with_profile(&mut db, "u1");
+        put_draft(db.conn(), "u1", "n1", "{}").unwrap();
+
+        put_draft(db.conn(), "u2", "m1", "{}").unwrap();
+        assert_eq!(drafts(db.conn(), "u2").unwrap().keys().collect::<Vec<_>>(), ["m1"]);
+
+        wipe(db.conn()).unwrap();
+        assert!(drafts(db.conn(), "u2").unwrap().is_empty());
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -125,6 +126,24 @@ async fn local_load_copy(
     user_id: Option<String>,
 ) -> Result<Option<local_store::LocalCopy>, String> {
     on_local_db(app, move |conn| local_store::load(conn, user_id.as_deref())).await
+}
+
+/// `user_id`'s pending changes (note id → JSON); empty for another user.
+#[tauri::command]
+async fn local_drafts(app: tauri::AppHandle, user_id: String) -> Result<HashMap<String, String>, String> {
+    on_local_db(app, move |conn| local_store::drafts(conn, &user_id)).await
+}
+
+/// Keeps the pending change of one note.
+#[tauri::command]
+async fn local_put_draft(app: tauri::AppHandle, user_id: String, note_id: String, draft: String) -> Result<(), String> {
+    on_local_db(app, move |conn| local_store::put_draft(conn, &user_id, &note_id, &draft)).await
+}
+
+/// Forgets the pending change of one note.
+#[tauri::command]
+async fn local_delete_draft(app: tauri::AppHandle, note_id: String) -> Result<(), String> {
+    on_local_db(app, move |conn| local_store::delete_draft(conn, &note_id)).await
 }
 
 /// Empties the local database (sign-out).
@@ -308,6 +327,9 @@ pub fn run() {
             local_save_profile,
             local_load_copy,
             local_wipe,
+            local_drafts,
+            local_put_draft,
+            local_delete_draft,
             hide_to_tray,
             exit_app,
             oauth_loopback::start_oauth_loopback

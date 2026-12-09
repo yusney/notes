@@ -45,6 +45,9 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (note_id, tag_id)
      );
      CREATE INDEX note_tags_by_tag ON note_tags (tag_id);",
+    // 3: changes made on this device not yet on the server, one entry per
+    // note with its pending state (JSON owned by the app, see noteDrafts.ts).
+    "CREATE TABLE note_drafts (note_id TEXT PRIMARY KEY NOT NULL, draft TEXT NOT NULL);",
 ];
 
 /// Opens (or creates) the encrypted database at `path` with `key` and brings
