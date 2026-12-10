@@ -1,5 +1,7 @@
 using System.Net;
 using Markdig;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
 using System.Text.RegularExpressions;
 
 namespace Notes.Api.Mcp;
@@ -20,12 +22,47 @@ public static partial class NoteText
     /// <summary>Markdown to the HTML the editor stores: headings, lists, tables, code blocks and inline styles.</summary>
     public static string ToHtml(string markdown)
     {
-        var html = Markdig.Markdown.ToHtml(markdown.Replace("\r\n", "\n"), Markdown);
+        var document = Markdig.Markdown.Parse(markdown.Replace("\r\n", "\n"), Markdown);
+        RemoveUnsafeLinks(document);
+        var html = document.ToHtml(Markdown);
         // Text inside the HTML has '<' and '>' escaped, so a newline after a tag sits between two tags or follows a <br />.
         html = NewlineBetweenTags().Replace(html, "");
         html = TrailingCodeNewline().Replace(html, "</code></pre>");
+        // The client loads stored HTML through markdown-it, which ends an HTML block at a blank
+        // line; a <pre> that starts after a blank line is kept whole up to </pre> instead.
+        html = html.Replace("<pre>", "\n\n<pre>");
         return html.Trim();
     }
+
+    /// <summary>
+    /// Links and images may only point to http(s), mailto or a relative URL; any other scheme
+    /// (javascript:, data:, ...) is dropped: a link keeps its text, an image goes away.
+    /// </summary>
+    private static void RemoveUnsafeLinks(MarkdownDocument document)
+    {
+        foreach (var link in document.Descendants<LinkInline>().ToList())
+        {
+            if (IsSafeUrl(link.Url)) continue;
+            if (!link.IsImage)
+            {
+                foreach (var child in link.ToList())
+                {
+                    child.Remove();
+                    link.InsertBefore(child);
+                }
+            }
+            link.Remove();
+        }
+    }
+
+    private static bool IsSafeUrl(string? url)
+    {
+        var scheme = UrlScheme().Match(url?.Trim() ?? "");
+        return !scheme.Success || scheme.Groups[1].Value.ToLowerInvariant() is "http" or "https" or "mailto";
+    }
+
+    [GeneratedRegex(@"^([a-zA-Z][a-zA-Z0-9+.\-]*):")]
+    private static partial Regex UrlScheme();
 
     [GeneratedRegex(@"(?<=>)\n+(?=<)|(?<=<br />)\n")]
     private static partial Regex NewlineBetweenTags();

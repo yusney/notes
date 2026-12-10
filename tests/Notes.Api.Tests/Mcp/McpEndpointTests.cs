@@ -77,6 +77,7 @@ public class McpEndpointTests : IClassFixture<NotesApiFactory>
                 "",
                 "```csharp",
                 "if (a < b)",
+                "",
                 "    Console.WriteLine(\"<x>\");",
                 "```",
                 "",
@@ -92,8 +93,29 @@ public class McpEndpointTests : IClassFixture<NotesApiFactory>
             "<h2>Products</h2>" +
             "<table><thead><tr><th>Id</th><th>Name</th></tr></thead>" +
             "<tbody><tr><td>1</td><td><strong>Keyboard</strong></td></tr></tbody></table>" +
-            "<pre><code class=\"language-csharp\">if (a &lt; b)\n    Console.WriteLine(&quot;&lt;x&gt;&quot;);</code></pre>" +
+            // A blank line before <pre> lets the client's markdown-it keep the block whole up to </pre>.
+            "\n\n<pre><code class=\"language-csharp\">if (a &lt; b)\n\n    Console.WriteLine(&quot;&lt;x&gt;&quot;);</code></pre>" +
             "<p>line one<br />line two</p>");
+    }
+
+    [Fact]
+    public async Task CreatesANote_FromMarkdown_KeepingOnlySafeLinks()
+    {
+        var (session, _) = await TrashApiTests.ClientWithTabAsync(_factory);
+        await using var mcp = await ConnectAsync(await CreateTokenAsync(session, canWrite: true));
+
+        var created = await mcp.CallToolAsync("create_note", new Dictionary<string, object?>
+        {
+            ["title"] = "Links",
+            ["content"] = "[docs](https://example.com) [bad](javascript:alert(1)) ![img](data:text/html,x)",
+        });
+
+        created.IsError.Should().NotBe(true, TextOf(created));
+        var noteId = JsonDocument.Parse(TextOf(created)).RootElement.GetProperty("id").GetString()!;
+
+        var inApp = await session.GetFromJsonAsync<JsonElement>($"/api/notes/{noteId}");
+        inApp.GetProperty("content").GetString().Should().Be(
+            "<p><a href=\"https://example.com\">docs</a> bad </p>");
     }
 
     [Fact]
