@@ -27,6 +27,11 @@ export interface Note {
   isFavorite?: boolean;
   favoritedAt?: string | null;
   /**
+   * Plain-text start of the body, for list previews. Undefined when neither
+   * the body nor the server's excerpt is known here.
+   */
+  excerpt?: string;
+  /**
    * Server version of `content`/`title` held here. Always kept together with
    * the content it belongs to: saves send it so the API can reject an edit
    * made from an outdated copy (see NoteConflictError).

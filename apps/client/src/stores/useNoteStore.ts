@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { previewText } from "../lib/notePreview";
 import type { Note, Tab } from "../types";
 import { apiClient, ApiClientError, NetworkError } from "../api/client";
 import { deleteDraft, loadDraft, loadDrafts, patchDraft, saveDraft, savePendingChange, setDraftsOwner, stepSent, textSent, type DraftInput, type NoteDraft } from "../lib/noteDrafts";
@@ -59,6 +60,8 @@ interface ApiNoteDto {
   isFavorite?: boolean;
   favoritedAt?: string | null;
   version?: number;
+  /** Plain-text start of the body; list items carry it instead of `content`. */
+  excerpt?: string;
 }
 
 interface ApiPagedNotesResponse {
@@ -82,6 +85,7 @@ function normalizeNote(note: ApiNoteDto, fallback?: Note): Note {
     tabId: note.tabId,
     title: note.title,
     content: note.content ?? fallback?.content ?? "",
+    excerpt: note.excerpt ?? (note.content !== undefined ? previewText(note.content) : fallback?.excerpt),
     // The version belongs to the content it came with: a list item has no
     // content, so it must not move the version of the content held here
     // (an edit of that older content would then look current to the API).
@@ -292,6 +296,13 @@ let syncInFlight: Promise<number> | null = null;
 // draft (updateNote, syncDrafts). Running them in order per note means a
 // slow, failing save can never overwrite or re-draft a newer one.
 const noteQueues = new Map<string, Promise<unknown>>();
+
+// Notes deleted on this device. A save that arrives after the delete (the
+// open editor flushes its last change when it unmounts) must not write the
+// note again. It only counts while the note is out of the store, and goes
+// away when the server lists the note again (restored from the trash) or
+// the delete fails.
+const deletedNoteIds = new Set<string>();
 
 function runForNote<T>(noteId: string, task: () => Promise<T>): Promise<T> {
   const previous = noteQueues.get(noteId) ?? Promise.resolve();
@@ -732,6 +743,8 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
       //     navigation), REPLACE the list with just the fetched ids.
       // The dedupe happens via the id set: a page that overlaps with the
       // tail of visibleNoteIds is treated as a refresh, not an append.
+      // Listed by the server again (restored from the trash): editable again.
+      for (const fetchedId of fetchedIds) deletedNoteIds.delete(fetchedId);
       const existingIds = new Set(visibleNoteIds);
       const allNew = fetchedIds.every((id) => !existingIds.has(id));
       const isAppend = allNew && paged.page > 1;
@@ -844,6 +857,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
 
   updateNote: async (id, data) => {
     const current = get().notes.find((note) => note.id === id);
+    if (!current && deletedNoteIds.has(id)) return;
     const payload: NoteEdit = {
       title: data.title ?? current?.title ?? "Nueva nota",
       content: data.content ?? current?.content ?? "",
@@ -972,57 +986,63 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
     }),
 
   deleteNote: async (id) => {
-    // In the note's queue: an upload running now finishes first, and then
-    // the note is deleted on the server like any other.
-    const onDeviceOnly = await runForNote(id, async () => {
-      if (!get().unsyncedNotes[id]) return false;
-      // Its create may have reached the server even though no answer came
-      // back: delete it there too, now or (without network) at the next sync.
-      if (!useConnectivityStore.getState().isOffline) {
-        try {
-          await apiClient.delete(`/api/notes/${id}`);
-          await deleteDraft(id);
-          return true;
-        } catch (err) {
-          if (err instanceof ApiClientError && err.statusCode === 404) {
+    deletedNoteIds.add(id);
+    try {
+      // In the note's queue: an upload running now finishes first, and then
+      // the note is deleted on the server like any other.
+      const onDeviceOnly = await runForNote(id, async () => {
+        if (!get().unsyncedNotes[id]) return false;
+        // Its create may have reached the server even though no answer came
+        // back: delete it there too, now or (without network) at the next sync.
+        if (!useConnectivityStore.getState().isOffline) {
+          try {
+            await apiClient.delete(`/api/notes/${id}`);
             await deleteDraft(id);
             return true;
+          } catch (err) {
+            if (err instanceof ApiClientError && err.statusCode === 404) {
+              await deleteDraft(id);
+              return true;
+            }
+            if (!isUnreachable(err)) throw err;
           }
-          if (!isUnreachable(err)) throw err;
         }
-      }
-      await keepDraft(get, id, { title: "", content: "", tagNames: [], pendingCreate: null, pendingDelete: true });
-      return true;
-    });
-    if (!onDeviceOnly) {
-      await runForNote(id, async () => {
-        try {
-          await apiClient.delete(`/api/notes/${id}`);
-          await deleteDraft(id).catch(() => undefined);
-        } catch (err) {
-          // Already gone from the server: nothing left to send for it.
-          if (err instanceof ApiClientError && err.statusCode === 404) {
-            await deleteDraft(id).catch(() => undefined);
-            return;
-          }
-          if (!isUnreachable(err)) throw err;
-          // Without network the delete waits on this device for the next sync.
-          await keepDraft(get, id, { title: "", content: "", tagNames: [], pendingCreate: null, pendingDelete: true });
-        }
+        await keepDraft(get, id, { title: "", content: "", tagNames: [], pendingCreate: null, pendingDelete: true });
+        return true;
       });
+      if (!onDeviceOnly) {
+        await runForNote(id, async () => {
+          try {
+            await apiClient.delete(`/api/notes/${id}`);
+            await deleteDraft(id).catch(() => undefined);
+          } catch (err) {
+            // Already gone from the server: nothing left to send for it.
+            if (err instanceof ApiClientError && err.statusCode === 404) {
+              await deleteDraft(id).catch(() => undefined);
+              return;
+            }
+            if (!isUnreachable(err)) throw err;
+            // Without network the delete waits on this device for the next sync.
+            await keepDraft(get, id, { title: "", content: "", tagNames: [], pendingCreate: null, pendingDelete: true });
+          }
+        });
+      }
+      set((s) => ({
+        ...forgetOffline(s, id),
+        unsyncedNotes: Object.fromEntries(Object.entries(s.unsyncedNotes).filter(([key]) => key !== id)),
+        tabs: adjustTabCount(s.tabs, s.notes.find((n) => n.id === id)?.tabId, -1),
+        notes: s.notes.filter((n) => n.id !== id),
+        visibleNoteIds: s.visibleNoteIds.filter((visibleId) => visibleId !== id),
+        activeNoteId: s.activeNoteId === id ? null : s.activeNoteId,
+        // Keep pagination totals in sync so setPage/totalPages next/prev
+        // checks use accurate counts (audit #2310).
+        totalCount: Math.max(0, s.totalCount - 1),
+        totalPages: Math.max(1, Math.ceil(Math.max(0, s.totalCount - 1) / s.pageSize)),
+      }));
+    } catch (err) {
+      deletedNoteIds.delete(id);
+      throw err;
     }
-    set((s) => ({
-      ...forgetOffline(s, id),
-      unsyncedNotes: Object.fromEntries(Object.entries(s.unsyncedNotes).filter(([key]) => key !== id)),
-      tabs: adjustTabCount(s.tabs, s.notes.find((n) => n.id === id)?.tabId, -1),
-      notes: s.notes.filter((n) => n.id !== id),
-      visibleNoteIds: s.visibleNoteIds.filter((visibleId) => visibleId !== id),
-      activeNoteId: s.activeNoteId === id ? null : s.activeNoteId,
-      // Keep pagination totals in sync so setPage/totalPages next/prev
-      // checks use accurate counts (audit #2310).
-      totalCount: Math.max(0, s.totalCount - 1),
-      totalPages: Math.max(1, Math.ceil(Math.max(0, s.totalCount - 1) / s.pageSize)),
-    }));
   },
 
   moveNoteToTab: async (noteId, tabId) => {

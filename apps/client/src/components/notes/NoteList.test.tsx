@@ -1313,10 +1313,10 @@ describe("NoteList — row content", () => {
     expect(screen.getByTestId("note-row-n1")).toHaveTextContent("Hello world");
   });
 
-  it("shows 'Vacía' for a note without content", () => {
+  it("shows 'Vacía' for a note whose body is known to be empty", () => {
     render(
       <NoteList
-        notes={[{ ...mockNotes[0], content: "" }]}
+        notes={[{ ...mockNotes[0], content: "", excerpt: "" }]}
         activeNoteId={null}
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
@@ -1324,6 +1324,62 @@ describe("NoteList — row content", () => {
     );
 
     expect(screen.getByTestId("note-row-n1")).toHaveTextContent("Vacía");
+  });
+
+  it("previews a list item with the server's excerpt when its body was not loaded", () => {
+    render(
+      <NoteList
+        notes={[{ ...mockNotes[0], content: "", excerpt: "Tom & Jerry" }]}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+      />,
+    );
+
+    const row = screen.getByTestId("note-row-n1");
+    expect(row).toHaveTextContent("Tom & Jerry");
+    expect(row).not.toHaveTextContent("Vacía");
+  });
+
+  it("does not call a note empty when neither its body nor an excerpt is known", () => {
+    render(
+      <NoteList
+        notes={[{ ...mockNotes[0], content: "", excerpt: undefined }]}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("note-row-n1")).not.toHaveTextContent("Vacía");
+  });
+
+  it("decodes entities in the preview of a loaded body", () => {
+    render(
+      <NoteList
+        notes={[{ ...mockNotes[0], content: "<p>A &amp; B</p>" }]}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("note-row-n1")).toHaveTextContent("A & B");
+  });
+
+  it("shows the given empty message instead of the create prompt", () => {
+    render(
+      <NoteList
+        notes={[]}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+        emptyMessage="Todavía no marcaste notas como favoritas."
+      />,
+    );
+
+    expect(screen.getByText("Todavía no marcaste notas como favoritas.")).toBeInTheDocument();
+    expect(screen.queryByText("Crea tu primera nota")).not.toBeInTheDocument();
   });
 
   it("does not render tag chips on rows", () => {

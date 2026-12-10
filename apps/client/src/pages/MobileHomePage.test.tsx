@@ -402,6 +402,25 @@ describe("MobileHomePage (PR3 hotfix — shell-redesign-v1)", () => {
     expect(fetchNotes).not.toHaveBeenCalled();
   });
 
+  it("leaves a filter changed elsewhere alone while the route stays the same (desktop sidebar)", () => {
+    const setFavoriteFilter = vi.fn();
+    const fetchNotes = vi.fn().mockResolvedValue(undefined);
+    const base = { notes: [NOTE], filteredNotes: () => [NOTE], setFavoriteFilter, fetchNotes };
+    mockStore({ ...base, isFavoriteOnly: false });
+    const { rerender } = renderPage("/", false);
+
+    // The sidebar turns favourites on without leaving "/".
+    mockStore({ ...base, isFavoriteOnly: true });
+    rerender(
+      <MemoryRouter initialEntries={["/"]}>
+        <MobileHomePage favoritesOnly={false} />
+      </MemoryRouter>,
+    );
+
+    expect(setFavoriteFilter).not.toHaveBeenCalled();
+    expect(fetchNotes).not.toHaveBeenCalled();
+  });
+
   it("favorites route with no favourites shows the hint instead of the empty-state CTA", () => {
     mockStore({ notes: [], filteredNotes: () => [], isFavoriteOnly: true });
     renderPage("/favorites", true);

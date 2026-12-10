@@ -64,6 +64,40 @@ async function sync() {
 }
 
 describe("changes to server notes without network", () => {
+  it("a save that arrives after the delete (the editor closing) writes nothing", async () => {
+    online = true;
+    await useNoteStore.getState().deleteNote("s1");
+    calls = [];
+
+    await useNoteStore.getState().updateNote("s1", { title: "Compras", content: "<p>último cambio</p>" });
+
+    expect(writes()).toEqual([]);
+    expect(stored()).toEqual({});
+  });
+
+  it("list items keep the server's excerpt, and a restored note can be edited again", async () => {
+    online = true;
+    await useNoteStore.getState().deleteNote("s1");
+    handler = (call) => (call.method === "GET" && call.url.startsWith("/api/notes?")
+      ? { status: 200, body: { items: [{ id: "s1", tabId: "t1", title: "Compras", createdAt: "", updatedAt: null, tags: [], version: 3, excerpt: "pan y leche" }], totalCount: 1, page: 1, pageSize: 20 } }
+      : undefined);
+
+    await useNoteStore.getState().fetchNotes();
+    expect(useNoteStore.getState().notes[0]).toMatchObject({ id: "s1", content: "", excerpt: "pan y leche" });
+
+    calls = [];
+    await useNoteStore.getState().updateNote("s1", { title: "Compras", content: "<p>de nuevo</p>" });
+    expect(writes().map((c) => `${c.method} ${c.url}`)).toEqual(["PUT /api/notes/s1"]);
+  });
+
+  it("without network, a save after the delete keeps only the pending delete", async () => {
+    await useNoteStore.getState().deleteNote("s1");
+
+    await useNoteStore.getState().updateNote("s1", { title: "Compras", content: "<p>último cambio</p>" }).catch(() => undefined);
+
+    expect(stored().s1).toMatchObject({ pendingDelete: true, content: "" });
+  });
+
   it("deleting removes the note on the device and deletes it on the server later", async () => {
     await useNoteStore.getState().deleteNote("s1");
 

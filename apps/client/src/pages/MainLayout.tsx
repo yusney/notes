@@ -397,6 +397,7 @@ export function MainLayout() {
               tabs={tabs}
               title={isFavoriteOnly ? "Favoritas" : (activeTabName ?? "Todas las notas")}
               count={totalCount}
+              emptyMessage={isFavoriteOnly ? "Todavía no marcaste notas como favoritas. Usá la estrella de una nota para marcarla." : undefined}
               showSpace={activeTabId === null}
               rowActions
               activeNoteId={activeNoteId}

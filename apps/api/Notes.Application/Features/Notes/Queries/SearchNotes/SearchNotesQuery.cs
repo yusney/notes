@@ -27,6 +27,7 @@ public record NoteDto(
     List<TagDto> Tags,
     bool IsFavorite = false,
     DateTime? FavoritedAt = null,
-    int Version = 1);
+    int Version = 1,
+    string? Excerpt = null);
 
 public record PagedResult<T>(List<T> Items, int TotalCount, int Page, int PageSize);

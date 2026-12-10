@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { NoteList } from "../components/notes/NoteList";
 import { SortSelect } from "../components/notes/SortSelect";
@@ -74,8 +74,13 @@ export function MobileHomePage({ favoritesOnly = false }: { favoritesOnly?: bool
   } = useNoteStore();
 
   // `/favorites` and `/` are the same list with the favourite filter on or
-  // off: keep the store's filter in step with the route.
+  // off: set the store's filter when the route changes. Only then: this page
+  // also stays mounted (hidden) on desktop, where the sidebar sets the filter
+  // without changing the route.
+  const routeApplied = useRef<boolean | null>(null);
   useEffect(() => {
+    if (routeApplied.current === favoritesOnly) return;
+    routeApplied.current = favoritesOnly;
     if (isFavoriteOnly === favoritesOnly) return;
     setFavoriteFilter(favoritesOnly);
     void fetchNotes(activeTabId ?? undefined).catch(() => undefined);

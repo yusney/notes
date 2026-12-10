@@ -95,6 +95,15 @@ export interface MobileShellProps {
   children?: ReactNode;
 }
 
+/** The note id in a `/notes/:id` path; a malformed escape is kept as written. */
+function noteIdFromPath(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 export function MobileShell({ children }: MobileShellProps = {}) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -129,7 +138,7 @@ export function MobileShell({ children }: MobileShellProps = {}) {
   const title = getMobileTitle(location.pathname);
   const isSearchRoute = location.pathname === "/search";
   const openNoteId = location.pathname.startsWith("/notes/")
-    ? decodeURIComponent(location.pathname.slice("/notes/".length))
+    ? noteIdFromPath(location.pathname.slice("/notes/".length))
     : null;
 
   // Reset the mobile search query when the user navigates away from
@@ -222,6 +231,8 @@ function SpaceTitle({ onOpen }: { onOpen: () => void }) {
   );
   const favoritesOnly = useNoteStore((s) => s.isFavoriteOnly);
   const heading = spaceName ?? (favoritesOnly ? "Favoritas" : "Todas las notas");
+  // A space with the favourite filter on says so above its name.
+  const eyebrow = spaceName ? (favoritesOnly ? "Favoritas del espacio" : "Espacio") : "Notas";
   // Space counts come with the spaces (saved copy included), so they are
   // right before the list request answers; the favourites view only has the
   // list's own total.
@@ -237,11 +248,11 @@ function SpaceTitle({ onOpen }: { onOpen: () => void }) {
           type="button"
           data-testid="mobile-space-title"
           onClick={onOpen}
-          aria-label={`Espacio: ${heading}. Cambiar de espacio`}
+          aria-label={`${eyebrow}: ${heading}. Cambiar de espacio`}
           className="flex min-h-11 min-w-0 max-w-full flex-col items-start justify-center rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           <span className="text-[11px] font-medium leading-tight text-text-secondary">
-            {spaceName ? "Espacio" : "Notas"}
+            {eyebrow}
           </span>
           <span className="flex min-w-0 max-w-full items-center gap-1">
             <span className="truncate text-lg font-bold leading-tight tracking-tight">

@@ -160,6 +160,22 @@ describe("MobileShell (PR2 — shell-redesign-v1)", () => {
     expect(screen.getByTestId("mobile-space-count").textContent).toBe("1 nota");
   });
 
+  it("says the favourite filter is on when a space is chosen in Favoritas", () => {
+    storeState.tabs = [{ id: "t1", name: "Trabajo", noteCount: 20 }];
+    storeState.activeTabId = "t1";
+    storeState.isFavoriteOnly = true;
+    storeState.totalCount = 2;
+    renderShell("/favorites");
+    expect(screen.getByTestId("mobile-space-title")).toHaveTextContent("Favoritas del espacio");
+    expect(screen.getByTestId("mobile-space-title")).toHaveTextContent("Trabajo");
+    expect(screen.getByTestId("mobile-space-count")).toHaveTextContent("2 notas");
+  });
+
+  it("a malformed note link does not break the shell", () => {
+    renderShell("/notes/%E0%A4%A");
+    expect(screen.getByTestId("mobile-back-button")).toBeInTheDocument();
+  });
+
   it("tapping the space title opens the spaces drawer", async () => {
     const user = userEvent.setup();
     renderShell("/");

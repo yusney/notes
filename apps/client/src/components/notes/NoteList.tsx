@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { previewText } from "../../lib/notePreview";
 import type { Note, Tab } from "../../types";
 import type { SortBy } from "../../stores/useNoteStore";
 import { useDraggable } from "@dnd-kit/core";
@@ -54,6 +55,8 @@ interface NoteListProps {
   /** Favourite / move / delete buttons that appear on hover (mouse UIs). */
   rowActions?: boolean;
   searchQuery?: string;
+  /** Shown instead of "Crea tu primera nota" when a filter left the list empty. */
+  emptyMessage?: string;
   sortBy?: SortBy;
   onSortChange?: (sortBy: SortBy) => void;
   pagination?: {
@@ -87,6 +90,7 @@ export function NoteList({
   showSpace = true,
   rowActions = false,
   searchQuery = "",
+  emptyMessage,
   sortBy,
   onSortChange,
   pagination,
@@ -145,6 +149,8 @@ export function NoteList({
                   </button>
                 </p>
               </>
+            ) : emptyMessage ? (
+              <p>{emptyMessage}</p>
             ) : (
               <>
                 <p>Crea tu primera nota</p>
@@ -256,10 +262,6 @@ function spaceSubtitle(note: Note, tabs: Tab[]): string {
   return [space && `En ${space}`, when && `editada ${when}`].filter(Boolean).join(" · ");
 }
 
-/** Plain-text preview of the note body. */
-function previewText(content: string): string {
-  return content.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
-}
 
 interface NoteRowProps {
   note: Note;
@@ -278,6 +280,16 @@ interface NoteRowProps {
 const ROW_ACTION =
   "grid size-8 place-items-center rounded-md bg-surface-elevated shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 const ROW_ACTION_IDLE = "text-text-secondary hover:text-text-primary";
+// Room kept at the end of the title for the action buttons over it: the
+// favourite star when it is always shown, and every action on hover/focus.
+const HOVER_ROOM = ["", "group-hover:pr-9 group-focus-within:pr-9", "group-hover:pr-18 group-focus-within:pr-18", "group-hover:pr-27 group-focus-within:pr-27"];
+
+function titleRoom(note: Note, ...actions: Array<unknown>): string {
+  const count = actions.filter(Boolean).length;
+  const always = note.isFavorite && actions[0] ? "pr-9" : "";
+  return `${always} ${HOVER_ROOM[count]}`.trim();
+}
+
 const HOVER_ONLY = "opacity-0 focus-visible:opacity-100 group-hover:opacity-100";
 
 function NoteRow({
@@ -341,7 +353,10 @@ function NoteRow({
   }
 
   const tabName = showSpace ? (tabs.find((t) => t.id === note.tabId)?.name ?? null) : null;
-  const preview = previewText(note.content);
+  // List items come without their body: the server's excerpt stands in.
+  // "Vacía" only when the body is known to be empty.
+  const preview = note.content ? previewText(note.content) : (note.excerpt ?? "");
+  const knownEmpty = !preview && note.excerpt !== undefined;
   const when = relativeDate(note.updatedAt ?? note.createdAt);
   const hasActions = Boolean(onToggleFavorite || onMoveToTab || onDeleteNote);
 
@@ -386,7 +401,7 @@ function NoteRow({
         className={`min-w-0 flex-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${surface} ${isActive && isCards ? "ring-2 ring-accent" : ""}`}
       >
         <span className="flex items-center gap-2">
-          <span className={`min-w-0 flex-1 truncate font-semibold tracking-tight text-text-primary ${isCards ? "text-base" : "text-sm"} ${note.isFavorite && onToggleFavorite ? "pr-8" : ""}`}>
+          <span className={`min-w-0 flex-1 truncate font-semibold tracking-tight text-text-primary ${isCards ? "text-base" : "text-sm"} ${titleRoom(note, onToggleFavorite, onMoveToTab, onDeleteNote)}`}>
             {note.title}
           </span>
           {note.isFavorite && !onToggleFavorite && (
@@ -397,9 +412,9 @@ function NoteRow({
           <span className={`mt-1 line-clamp-2 leading-snug text-text-secondary ${isCards ? "text-sm" : "text-[13px]"}`}>
             {preview}
           </span>
-        ) : (
+        ) : knownEmpty ? (
           <span className={`mt-1 block italic text-text-secondary/70 ${isCards ? "text-sm" : "text-[13px]"}`}>Vacía</span>
-        )}
+        ) : null}
         {when || tabName ? (
           <span className={`flex items-center gap-2 text-xs text-text-secondary ${isCards ? "mt-2" : "mt-1.5"}`}>
             {when && <span>{when}</span>}
