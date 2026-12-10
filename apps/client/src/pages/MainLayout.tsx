@@ -272,11 +272,6 @@ export function MainLayout() {
     await fetchNotes(activeTabId ?? undefined);
   }
 
-  async function handleFavoriteFilterToggle() {
-    setFavoriteFilter(!isFavoriteOnly);
-    await fetchNotes(activeTabId ?? undefined);
-  }
-
   useKeyboardShortcuts({
     onCreateNote: handleCreateNote,
     onSave: () => { /* auto-save handles this */ },
@@ -334,17 +329,31 @@ export function MainLayout() {
         header stays.
       */}
       <div className="relative flex h-screen flex-col lg:flex-row overflow-hidden bg-surface text-text-primary">
-        <div className="hidden lg:flex md:w-60 md:shrink-0 md:flex-col md:border-r md:border-border md:bg-surface-elevated md:text-text-primary">
+        <div className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-border">
           <Sidebar
             tabs={tabs}
             activeTabId={activeTabId}
             onTabSelect={(id) => {
+              if (isFavoriteOnly) setFavoriteFilter(false);
               setActiveTab(id);
               fetchNotes(id);
             }}
             onCreateTab={handleCreateTab}
             onDeleteTab={setPendingTabDelete}
             onRenameTab={setPendingTabRename}
+            onCreateNote={handleCreateNote}
+            search={<SearchBar onSearch={handleSearchNotes} />}
+            onSelectAll={() => {
+              setFavoriteFilter(false);
+              setActiveTab(null);
+              fetchNotes();
+            }}
+            favoritesActive={isFavoriteOnly}
+            onSelectFavorites={() => {
+              setFavoriteFilter(true);
+              setActiveTab(null);
+              fetchNotes();
+            }}
             userName={user?.name}
             onLogout={logout}
           />
@@ -358,11 +367,8 @@ export function MainLayout() {
           list is hidden on mobile via `hidden lg:flex` and the panel
           takes its full wide-viewport width via `md:w-80`.
         */}
-        <div className="hidden lg:flex w-full min-w-0 shrink-0 flex-col border-b md:border-b-0 md:border-r border-border bg-surface overflow-hidden md:h-full md:w-80 md:min-w-[200px]">
-          <div className="border-b border-border p-4 pb-3">
-            <SearchBar onSearch={handleSearchNotes} />
-          </div>
-          <div className="border-b border-border px-4 py-2">
+        <div className="hidden lg:flex lg:h-full lg:w-[22rem] lg:min-w-[260px] lg:shrink-0 lg:flex-col lg:overflow-hidden lg:border-r lg:border-border lg:bg-surface">
+          <div className="px-4 pt-3">
             <TagFilter tags={tags} selectedTagIds={selectedTagIds} onChange={handleTagFilterChange} />
           </div>
           <ActiveFiltersBar
@@ -389,6 +395,10 @@ export function MainLayout() {
             <NoteList
               notes={visibleNotes}
               tabs={tabs}
+              title={isFavoriteOnly ? "Favoritas" : (activeTabName ?? "Todas las notas")}
+              count={totalCount}
+              showSpace={activeTabId === null}
+              rowActions
               activeNoteId={activeNoteId}
               onNoteSelect={handleSelectNote}
               onCreateNote={handleCreateNote}
@@ -407,8 +417,6 @@ export function MainLayout() {
               searchQuery={searchQuery}
               sortBy={sortBy}
               onSortChange={handleSortChange}
-              isFavoriteOnly={isFavoriteOnly}
-              onFavoriteFilterToggle={handleFavoriteFilterToggle}
               pagination={{
                 page,
                 pageSize,
@@ -435,22 +443,26 @@ export function MainLayout() {
                 />
               ) : (
                 <div data-testid={`editor-${activeNote.id}`} className="h-full">
-                  <NoteViewer note={activeNote} onEdit={() => setIsEditing(true)} />
+                  <NoteViewer
+                    note={activeNote}
+                    onEdit={() => setIsEditing(true)}
+                    spaceName={tabs.find((t) => t.id === activeNote.tabId)?.name}
+                    onToggleFavorite={() => { void toggleFavorite(activeNote.id).catch(() => undefined); }}
+                  />
                 </div>
               )}
             </Suspense>
           ) : (
             <div className="flex h-full items-center justify-center bg-surface p-10 text-text-secondary">
-              <div className="max-w-md border border-border bg-surface-elevated/75 p-8 text-center backdrop-blur">
-                <p className="text-xs font-semibold uppercase tracking-[0.25em] text-accent">Sin nota activa</p>
-                <h1 className="mt-3 text-3xl font-semibold tracking-tight text-text-primary">Elegí una nota o empezá una nueva.</h1>
+              <div className="max-w-md rounded-2xl border border-border bg-surface-elevated p-8 text-center">
+                <h1 className="text-3xl font-semibold tracking-tight text-text-primary">Elegí una nota o empezá una nueva.</h1>
                 <p className="mt-3 text-sm leading-6 text-text-secondary">
                   Usá la búsqueda, tags, favoritos y espacios para encontrar contexto rápido sin romper el foco de escritura.
                 </p>
                 <button
                   type="button"
                   onClick={handleCreateNote}
-                  className="mt-6 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-accent-text transition-colors hover:bg-accent-hover"
+                  className="mt-6 rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-accent-text transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
                 >
                   Empezar nota
                 </button>

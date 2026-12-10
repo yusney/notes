@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MainLayout } from "./MainLayout";
@@ -64,7 +64,10 @@ vi.mock("../stores/useNoteStore", () => {
     pageSize: 10,
     totalCount: 0,
   };
-  const hook = vi.fn(() => mockState);
+  // Supports both `useNoteStore()` and `useNoteStore(selector)`.
+  const hook = vi.fn((selector?: (s: typeof mockState) => unknown) =>
+    selector ? selector(mockState) : mockState,
+  );
   (hook as unknown as { getState: () => typeof mockState; setState: (partial: Partial<typeof mockState>) => void }).getState = () => mockState;
   (hook as unknown as { setState: (partial: Partial<typeof mockState>) => void }).setState = (partial: Partial<typeof mockState>) => Object.assign(mockState, partial);
   return { useNoteStore: hook };
@@ -98,7 +101,8 @@ vi.mock("../stores/usePreferencesStore", () => {
 });
 
 vi.mock("../components/layout/Sidebar", () => ({
-  Sidebar: () => <div data-testid="sidebar" />,
+  // Renders the `search` slot: the search field now lives in the sidebar.
+  Sidebar: ({ search }: { search?: React.ReactNode }) => <div data-testid="sidebar">{search}</div>,
 }));
 
 vi.mock("../components/notes/NoteList", () => ({
@@ -175,11 +179,11 @@ describe("MainLayout", () => {
     expect(noLineComments).not.toMatch(/<FloatingActionButton\b/);
   });
 
-  it("renders the sidebar, note list and search bar", () => {
+  it("renders the sidebar and note list, with the search bar inside the sidebar", () => {
     render(<MemoryRouter><MainLayout /></MemoryRouter>);
     expect(screen.getByTestId("sidebar")).toBeInTheDocument();
     expect(screen.getByTestId("note-list")).toBeInTheDocument();
-    expect(screen.getByTestId("search-bar")).toBeInTheDocument();
+    expect(within(screen.getByTestId("sidebar")).getByTestId("search-bar")).toBeInTheDocument();
   });
 
   it("mounts MobileShell as a `lg:hidden` sibling inside the flex tree", () => {
@@ -295,27 +299,15 @@ describe("MainLayout responsive (REQ-LAY-01)", () => {
     expect(mobileShellMatch, "MobileShell must be wrapped in a div with lg:hidden").not.toBeNull();
   });
 
-  it("the empty state shows exactly ONE primary CTA (single-CTA rule per decisions #2207)", () => {
-    // PR2 cleanup — the old empty state had two competing CTAs ("Empezar nota"
-    // plus a secondary "Crear tu primera nota" link in the list panel
-    // empty cell). We want exactly ONE primary CTA in the empty state.
-    //
-    // Verified via source regex: the empty-state block has exactly one
-    // <button> with the "Empezar nota" copy.
-    const fs = require("fs");
-    const path = require("path");
-    const src = fs.readFileSync(
-      path.resolve(__dirname, "MainLayout.tsx"),
-      "utf8"
-    );
-    // Match the empty-state block bounded by "Sin nota activa"
-    const emptyMatch = src.match(/Sin nota activa[\s\S]*?<\/button>\s*<\/div>/);
-    expect(emptyMatch, "empty-state block present").not.toBeNull();
-    // Count `<button` tags within the empty state
-    const buttonOpens = emptyMatch![0].match(/<button\b/g) ?? [];
-    expect(buttonOpens.length).toBe(1);
-    // The CTA copy is "Empezar nota"
-    expect(emptyMatch![0]).toMatch(/Empezar nota/);
+  it("the wide-viewport empty state shows exactly ONE primary CTA (single-CTA rule per decisions #2207)", () => {
+    mockMatchMedia(false);
+    render(<MemoryRouter><MainLayout /></MemoryRouter>);
+
+    const heading = screen.getByRole("heading", { level: 1, name: /Elegí una nota o empezá una nueva/ });
+    const card = heading.parentElement as HTMLElement;
+    const buttons = within(card).getAllByRole("button");
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toHaveAccessibleName("Empezar nota");
   });
 
   it("on mobile, the activeNote-conditional hidden/flex swap is REMOVED (mobile uses Outlet)", () => {

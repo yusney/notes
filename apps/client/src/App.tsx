@@ -123,6 +123,7 @@ export function AppRoutes() {
           `md:hidden` (REQ-LAY-01 wide-viewport-pixel-identical).
         */}
         <Route index element={lazyRoute(<MobileHomePage />)} />
+        <Route path="favorites" element={lazyRoute(<MobileHomePage favoritesOnly />)} />
       </Route>
       {/* PR2 mobile drill-down routes — each page renders its content
           inside MobileShell so the chrome (AppBar + BottomNav + SideSheet)

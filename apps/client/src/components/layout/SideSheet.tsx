@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useAuthStore } from "../../stores/useAuthStore";
+import { SettingsIcon, TrashIcon, UserIcon } from "../ui/icons";
 
 interface SideSheetProps {
   /**
@@ -136,7 +137,7 @@ export function SideSheet({ open, onClose, header, children }: SideSheetProps) {
                   to="/profile"
                   className="flex min-h-11 items-center gap-3 px-4 text-[length:var(--type-body-sm)] text-text-primary transition-colors hover:bg-surface"
                 >
-                  <span aria-hidden="true">👤</span> Perfil
+                  <UserIcon size={18} /> Perfil
                 </Link>
               </li>
               <li>
@@ -144,7 +145,7 @@ export function SideSheet({ open, onClose, header, children }: SideSheetProps) {
                   to="/trash"
                   className="flex min-h-11 items-center gap-3 px-4 text-[length:var(--type-body-sm)] text-text-primary transition-colors hover:bg-surface"
                 >
-                  <span aria-hidden="true">🗑</span> Papelera
+                  <TrashIcon size={18} /> Papelera
                 </Link>
               </li>
               <li>
@@ -152,7 +153,7 @@ export function SideSheet({ open, onClose, header, children }: SideSheetProps) {
                   to="/settings"
                   className="flex min-h-11 items-center gap-3 px-4 text-[length:var(--type-body-sm)] text-text-primary transition-colors hover:bg-surface"
                 >
-                  <span aria-hidden="true">⚙️</span> Configuración
+                  <SettingsIcon size={18} /> Configuración
                 </Link>
               </li>
               <li>

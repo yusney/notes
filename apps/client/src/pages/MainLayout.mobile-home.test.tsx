@@ -92,12 +92,18 @@ const { defaultNoteStoreMockState } = vi.hoisted(() => ({
     totalPages: 1,
     isLoading: false,
     error: null,
+    toggleFavorite: vi.fn().mockResolvedValue(undefined),
+    moveNoteToTab: vi.fn().mockResolvedValue(undefined),
   },
 }));
 
 vi.mock("../stores/useNoteStore", () => {
   const mockState = defaultNoteStoreMockState;
-  const hook = vi.fn(() => mockState);
+  // Supports both `useNoteStore()` and `useNoteStore(selector)`: the mobile
+  // shell (space title, note header) reads the store with selectors.
+  const hook = vi.fn((selector?: (s: typeof mockState) => unknown) =>
+    selector ? selector(mockState) : mockState,
+  );
   (hook as unknown as { getState: () => typeof mockState }).getState = () => mockState;
   (hook as unknown as { setState: (partial: Partial<typeof mockState>) => void }).setState =
     (partial) => Object.assign(mockState, partial);
@@ -198,6 +204,10 @@ describe("MainLayout mobile home integration (PR3 hotfix — shell-redesign-v1)"
     defaultNoteStoreMockState.activeNoteId = null;
     defaultNoteStoreMockState.activeTabId = null;
     defaultNoteStoreMockState.offlineOwner = null;
+    defaultNoteStoreMockState.tabs = [];
+    defaultNoteStoreMockState.visibleNoteIds = [];
+    defaultNoteStoreMockState.totalCount = 0;
+    defaultNoteStoreMockState.filteredNotes = vi.fn().mockReturnValue([]);
   });
 
   it("renders the EmptyState in the MobileShell <main> at '/' when the store is empty (mobile)", () => {
@@ -222,53 +232,15 @@ describe("MainLayout mobile home integration (PR3 hotfix — shell-redesign-v1)"
 
   it("renders the NoteList in the MobileShell <main> at '/' when the store has notes (mobile)", () => {
     mockMatchMedia(true);
-    vi.mocked(useNoteStore).mockReturnValue({
+    Object.assign(defaultNoteStoreMockState, {
       tabs: [{ id: "tab-1", name: "General", createdAt: "2024-01-01T00:00:00Z", updatedAt: null }],
       notes: [NOTE],
       visibleNoteIds: ["n-1"],
       activeTabId: "tab-1",
-      activeNoteId: null,
-      fetchTabs: vi.fn().mockResolvedValue(undefined),
-      syncDrafts: vi.fn().mockResolvedValue(0),
-    restorePending: vi.fn().mockResolvedValue(undefined),
-      fetchNotes: vi.fn().mockResolvedValue(undefined),
-      createTab: vi.fn().mockResolvedValue({
-        id: "tab-new",
-        name: "General",
-        createdAt: "2024-01-01T00:00:00Z",
-        updatedAt: null,
-      }),
-      createNote: vi.fn().mockResolvedValue({ id: "new-1" }),
-      updateNote: vi.fn().mockResolvedValue(undefined),
-      deleteNote: vi.fn().mockResolvedValue(undefined),
-      getShareWarning: vi.fn().mockResolvedValue({ hasActiveShares: false, count: 0 }),
-      exportNotes: vi.fn().mockResolvedValue(undefined),
-      setActiveTab: vi.fn(),
-      setActiveNote: vi.fn(),
-      setSearchQuery: vi.fn(),
-      setSelectedTagIds: vi.fn(),
-      setSortBy: vi.fn(),
-      setFavoriteFilter: vi.fn(),
-      setPage: vi.fn().mockResolvedValue(undefined),
       filteredNotes: () => [NOTE],
-      searchQuery: "",
-      selectedTagIds: [],
-      sortBy: "creation",
-      sortOrder: "desc",
-      isFavoriteOnly: false,
-      page: 1,
-      pageSize: 10,
       totalCount: 1,
-      totalPages: 1,
-      isLoading: false,
-      error: null,
-      setState: vi.fn(),
-    } as never);
-    // Wire getState/setState so MobileShell's useEffect doesn't blow up.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (useNoteStore as any).getState = () => defaultNoteStoreMockState;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (useNoteStore as any).setState = vi.fn();
+      offlineOwner: "opened",
+    });
 
     const { container } = render(
       <MemoryRouter initialEntries={["/"]}>

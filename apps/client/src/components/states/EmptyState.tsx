@@ -1,3 +1,4 @@
+import { NotesIcon } from "../ui/icons";
 /**
  * EmptyState (S1) — first launch, zero notes.
  *
@@ -15,9 +16,7 @@ export function EmptyState({ onCreate }: EmptyStateProps) {
       data-testid="empty-state"
       className="flex h-full w-full flex-col items-center justify-center gap-4 p-8 text-center"
     >
-      <span aria-hidden="true" className="text-5xl leading-none opacity-70">
-        📝
-      </span>
+      <NotesIcon size={48} strokeWidth={1.4} className="text-text-secondary" />
       <div>
         <p className="text-base font-semibold text-text-primary">Aún no tienes notas</p>
         <p className="mt-1 text-sm text-text-secondary">

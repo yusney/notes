@@ -1,5 +1,10 @@
-import { useNavigate } from "react-router-dom";
+import { useEffect } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { NoteList } from "../components/notes/NoteList";
+import { SortSelect } from "../components/notes/SortSelect";
+import { StarIcon } from "../components/ui/icons";
+import { usePreferencesStore } from "../stores/usePreferencesStore";
+import type { SortBy } from "../stores/useNoteStore";
 import { EmptyState } from "../components/states/EmptyState";
 import { useNoteStore } from "../stores/useNoteStore";
 
@@ -42,7 +47,7 @@ import { useNoteStore } from "../stores/useNoteStore";
  *   keeps each route's contract single-purpose and testable in
  *   isolation.
  */
-export function MobileHomePage() {
+export function MobileHomePage({ favoritesOnly = false }: { favoritesOnly?: boolean } = {}) {
   const navigate = useNavigate();
   const {
     notes,
@@ -59,7 +64,28 @@ export function MobileHomePage() {
     createTab,
     setActiveNote,
     offlineOwner,
+    sortBy,
+    setSortBy,
+    isFavoriteOnly,
+    setFavoriteFilter,
+    fetchNotes,
+    toggleFavorite,
+    moveNoteToTab,
   } = useNoteStore();
+
+  // `/favorites` and `/` are the same list with the favourite filter on or
+  // off: keep the store's filter in step with the route.
+  useEffect(() => {
+    if (isFavoriteOnly === favoritesOnly) return;
+    setFavoriteFilter(favoritesOnly);
+    void fetchNotes(activeTabId ?? undefined).catch(() => undefined);
+  }, [favoritesOnly, isFavoriteOnly, setFavoriteFilter, fetchNotes, activeTabId]);
+
+  function handleSortChange(sort: SortBy) {
+    setSortBy(sort);
+    usePreferencesStore.getState().updatePreferences({ sortBy: sort }).catch(() => {});
+    void fetchNotes(activeTabId ?? undefined).catch(() => undefined);
+  }
 
   async function handleCreateNote() {
     // Same logic as the wide-viewport MainLayout.handleCreateNote —
@@ -129,36 +155,65 @@ export function MobileHomePage() {
     );
   }
 
-  // Empty state: single CTA per decisions #2207.
-  if (notes.length === 0) {
+  // Empty state: single CTA per decisions #2207 (the favourites view keeps
+  // its filter bar so the user can go back to every note).
+  if (notes.length === 0 && !favoritesOnly) {
     return <EmptyState onCreate={() => { void handleCreateNote(); }} />;
   }
 
-  // Populated: render the note list. enableDrag is disabled on
-  // mobile (DnD is a wide-viewport affordance — see design #2214 and
-  // REQ-LAY-03 in the spec). onToggleFavorite / onMoveToTab /
-  // pagination are wired through so the same component is
-  // rendered; the user just doesn't see them on the narrow
-  // viewport (the row buttons are gated on visibility in
-  // `NoteList.tsx`). The long-press → action-sheet → delete-dialog
-  // flow is owned internally by `NoteList` (REQs REQ-LIST-03..
-  // REQ-LIST-05); on mobile the wide-viewport delete button (`group-hover`
-  // only) is intentionally not wired — the action sheet is the
-  // discoverable path.
+  // Long press opens the action sheet (favourite, move, share, delete); the
+  // rows themselves carry no buttons. The space is named on each card only
+  // when the list mixes spaces.
   return (
-    <NoteList
-      notes={filteredNotes()}
-      tabs={tabs}
-      activeNoteId={null}
-      onNoteSelect={handleSelectNote}
-      onCreateNote={() => { void handleCreateNote(); }}
-      enableDrag={false}
-      showDeleteButton
-      isFavoriteOnly={false}
-      infiniteScroll
-      hasMore={hasMore}
-      isLoadingMore={isLoadingMore}
-      onLoadMore={() => { void nextPage(); }}
-    />
+    <div className="flex min-h-0 w-full flex-1 flex-col">
+      <div className="flex items-center gap-2 px-4 pb-2 pt-3">
+        <FilterChip to="/" active={!favoritesOnly}>Todas</FilterChip>
+        <FilterChip to="/favorites" active={favoritesOnly}>
+          <StarIcon size={14} strokeWidth={2} filled={favoritesOnly} />
+          Favoritas
+        </FilterChip>
+        <div className="flex-1" />
+        <SortSelect value={sortBy} onChange={handleSortChange} />
+      </div>
+      {favoritesOnly && notes.length === 0 ? (
+        <p className="px-6 py-10 text-center text-sm text-text-secondary">
+          Todavía no marcaste notas como favoritas. Mantené presionada una nota para marcarla.
+        </p>
+      ) : (
+        <NoteList
+          notes={filteredNotes()}
+          tabs={tabs}
+          activeNoteId={null}
+          variant="cards"
+          showSpace={activeTabId === null}
+          onNoteSelect={handleSelectNote}
+          onCreateNote={() => { void handleCreateNote(); }}
+          onToggleFavorite={(id) => { void toggleFavorite(id).catch(() => undefined); }}
+          onMoveToTab={(id, tabId) => { moveNoteToTab(id, tabId).catch(() => undefined); }}
+          infiniteScroll
+          hasMore={hasMore}
+          isLoadingMore={isLoadingMore}
+          onLoadMore={() => { void nextPage(); }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** "Todas" / "Favoritas" switch: a link styled as a pill. */
+function FilterChip({ to, active, children }: { to: string; active: boolean; children: React.ReactNode }) {
+  return (
+    <Link
+      to={to}
+      replace
+      aria-current={active ? "page" : undefined}
+      className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+        active
+          ? "bg-text-primary font-semibold text-surface"
+          : "border border-border bg-surface-elevated font-medium text-text-secondary hover:text-text-primary"
+      }`}
+    >
+      {children}
+    </Link>
   );
 }

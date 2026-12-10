@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -23,34 +23,16 @@ vi.mock("../stores/useNoteStore", () => ({
 import { useNoteStore } from "../stores/useNoteStore";
 
 /**
- * MobileNotePage — wrapper around the viewer/editor pair that
- * resolves the `:id` route param to a note from the store.
+ * MobileNotePage — resolves the `:id` route param to a note from the store
+ * and opens it STRAIGHT in `<NoteEditor variant="mobile">` (auto-save, bottom
+ * formatting toolbar). There is no read-only step: no viewer, no "Editar" or
+ * "Compartir" buttons here (favourite / share / more live in the shell header).
  *
- * Default surface: read-only `<NoteViewer>` with `Compartir` + `Editar`
- * buttons (mirrors the wide-viewport split-view UX — same affordances on
- * both viewports). Tapping `Editar` flips a local `isEditing` flag and
- * swaps to `<NoteEditor variant="mobile">` with auto-save and the
- * bottom formatting toolbar.
- *
- * Loader: if the note isn't in the store yet, the page calls
- * `fetchNote(id)` on mount. Once the note resolves, the viewer
- * renders. A short flash of "Cargando…" covers the in-flight request.
- *
- * History: an earlier batch (`mobile-note-edit`) mounted the editor
- * directly on this route, hiding the share button on mobile. The
- * user reverted that decision — the test contract was rewritten to
- * match.
+ * Loader: if the note isn't in the store (or only has the list copy without
+ * content), the page calls `fetchNote(id)` on mount and shows "Cargando nota…"
+ * until the full note arrives.
  */
-describe("MobileNotePage — viewer-first surface (Compartir + Editar)", () => {
-  // Preload the NoteViewer lazy chunk so the first test in the file
-  // doesn't race the Suspense boundary on a cold start. The chunk
-  // is cached after this resolves, so every test below pays 0 ms on
-  // the lazy boundary. Without this, the first test intermittently
-  // flakes on busy CI when the chunk takes >1s to fetch + instantiate.
-  beforeAll(async () => {
-    await import("../components/editor/NoteViewer");
-  });
-
+describe("MobileNotePage — opens straight in the editor", () => {
   beforeEach(() => {
     // Default: note is in the store and fetchNote resolves cleanly.
     vi.mocked(useNoteStore).mockReturnValue({
@@ -59,49 +41,7 @@ describe("MobileNotePage — viewer-first surface (Compartir + Editar)", () => {
     } as never);
   });
 
-  it("renders the note title via the viewer (NoteViewer h1)", async () => {
-    render(
-      <MemoryRouter initialEntries={["/notes/abc-123"]}>
-        <Routes>
-          <Route path="/notes/:id" element={<MobileNotePage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    // The viewer renders the title as an h1 (not the editable input
-    // that NoteEditor uses). The heading is the simplest user-visible
-    // signal that the viewer reached the page.
-    //
-    // `findByRole` retries until the lazy chunk resolves (Suspense
-    // fallback is the EditorSkeleton until then). The first test in
-    // the file pays the cold-load cost on its own — a 10s ceiling is
-    // generous on a busy machine; subsequent tests reuse the cached
-    // chunk and finish in <500ms.
-    expect(
-      await screen.findByRole(
-        "heading",
-        { level: 1, name: "Mi nota de prueba" },
-        { timeout: 10000 },
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("renders BOTH Compartir and Editar buttons on mobile (viewer-first)", async () => {
-    render(
-      <MemoryRouter initialEntries={["/notes/abc-123"]}>
-        <Routes>
-          <Route path="/notes/:id" element={<MobileNotePage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    // The viewer's button row mirrors the wide-viewport split-view surface
-    // so the mobile user gets the same affordances.
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /compartir/i })).toBeInTheDocument();
-    });
-    expect(screen.getByRole("button", { name: /editar/i })).toBeInTheDocument();
-  });
-
-  it("mounts the viewer by default (note-viewer class, no note-editor yet)", async () => {
+  it("mounts the editor with the note title and the formatting toolbar, no viewer", async () => {
     const { container } = render(
       <MemoryRouter initialEntries={["/notes/abc-123"]}>
         <Routes>
@@ -109,13 +49,52 @@ describe("MobileNotePage — viewer-first surface (Compartir + Editar)", () => {
         </Routes>
       </MemoryRouter>,
     );
-    // The viewer mounts `.note-viewer`; the editor mounts `.note-editor`.
-    // Default state on mobile is the viewer — the editor only mounts
-    // after the user taps Editar.
+    expect(await screen.findByRole("textbox", { name: "Título de la nota" })).toHaveValue("Mi nota de prueba");
+    expect(container.querySelector(".note-editor")).toBeInTheDocument();
+    expect(container.querySelector('[data-testid="editor-toolbar"]')).toBeInTheDocument();
+    expect(container.querySelector(".note-viewer")).not.toBeInTheDocument();
+  });
+
+  it("has no Editar / Compartir step: the header owns share and the rest of the actions", async () => {
+    render(
+      <MemoryRouter initialEntries={["/notes/abc-123"]}>
+        <Routes>
+          <Route path="/notes/:id" element={<MobileNotePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByRole("textbox", { name: "Título de la nota" });
+    expect(screen.queryByRole("button", { name: /editar/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /compartir/i })).not.toBeInTheDocument();
+  });
+
+  it("applies safe-area-inset-bottom padding on .note-editor-content (REQ-EDIT-05)", async () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={["/notes/abc-123"]}>
+        <Routes>
+          <Route path="/notes/:id" element={<MobileNotePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
     await waitFor(() => {
-      expect(container.querySelector(".note-viewer")).toBeInTheDocument();
+      expect(container.querySelector(".note-editor-content")).toBeInTheDocument();
     });
-    expect(container.querySelector(".note-editor")).not.toBeInTheDocument();
+    expect(container.querySelector(".note-editor-content")?.className).toMatch(
+      /pb-\[env\(safe-area-inset-bottom\)\]/,
+    );
+  });
+
+  it("does NOT render wide-viewport Guardar / Cancelar buttons (mobile variant is status-only)", async () => {
+    render(
+      <MemoryRouter initialEntries={["/notes/abc-123"]}>
+        <Routes>
+          <Route path="/notes/:id" element={<MobileNotePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByRole("textbox", { name: "Título de la nota" });
+    expect(screen.queryByRole("button", { name: /guardar nota/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /cancelar edición/i })).not.toBeInTheDocument();
   });
 
   it("calls fetchNote when the note is not in the store", async () => {
@@ -158,8 +137,29 @@ describe("MobileNotePage — viewer-first surface (Compartir + Editar)", () => {
     });
   });
 
-  it("clicking Editar swaps the viewer for the NoteEditor (mobile variant)", async () => {
-    const user = userEvent.setup();
+  it("shows 'Nota no encontrada.' when the fetch ended and the note is still missing", async () => {
+    const fetchNote = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(useNoteStore).mockReturnValue({ notes: [], fetchNote } as never);
+
+    render(
+      <MemoryRouter initialEntries={["/notes/abc-123"]}>
+        <Routes>
+          <Route path="/notes/:id" element={<MobileNotePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Nota no encontrada.")).toBeInTheDocument();
+  });
+
+  it("shows the loader, not the editor, while a list-only (empty content) note is being fetched", async () => {
+    let finish!: () => void;
+    const fetchNote = vi.fn().mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+    vi.mocked(useNoteStore).mockReturnValue({
+      notes: [{ ...SAMPLE_NOTE, content: "" }],
+      fetchNote,
+    } as never);
+
     const { container } = render(
       <MemoryRouter initialEntries={["/notes/abc-123"]}>
         <Routes>
@@ -168,22 +168,10 @@ describe("MobileNotePage — viewer-first surface (Compartir + Editar)", () => {
       </MemoryRouter>,
     );
 
-    // Wait for the viewer to render so the Editar button is in the DOM.
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /editar/i })).toBeInTheDocument();
-    });
-    expect(container.querySelector(".note-viewer")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /editar/i }));
-
-    // After tapping Editar, the editor mounts with the mobile
-    // bottom toolbar (data-testid="editor-toolbar"). The viewer is
-    // gone from the DOM (it's a swap, not a stack).
-    await waitFor(() => {
-      expect(container.querySelector(".note-editor")).toBeInTheDocument();
-    });
-    expect(container.querySelector('[data-testid="editor-toolbar"]')).toBeInTheDocument();
-    expect(container.querySelector(".note-viewer")).not.toBeInTheDocument();
+    expect(await screen.findByText("Cargando nota…")).toBeInTheDocument();
+    expect(container.querySelector(".note-editor")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Título de la nota" })).not.toBeInTheDocument();
+    finish();
   });
 });
 
@@ -333,14 +321,8 @@ describe("MobileNotePage — PR3-hotfix viewer mobile regressions", () => {
 });
 
 // ─── mobile-note-edit (REQ-EDIT-01..08) ────────────────────────────────────
-//
-// The mobile editor still exists — it's just not the default surface.
-// Tapping `Editar` in the viewer swaps to the editor; tapping the
-// MobileShell back chevron returns to the home list (and the editor
-// flushes any pending auto-save via REQ-EDIT-08's visibilitychange
-// + unmount handler).
 
-describe("MobileNotePage — viewer→editor flow (REQ-EDIT-01..08)", () => {
+describe("MobileNotePage — editor conflict flow (REQ-EDIT-01..08)", () => {
   beforeEach(() => {
     Object.defineProperty(window, "matchMedia", {
       writable: true,
@@ -357,7 +339,7 @@ describe("MobileNotePage — viewer→editor flow (REQ-EDIT-01..08)", () => {
     });
   });
 
-  it("in the editor, an open conflict shows the banner and resolves through the store", async () => {
+  it("an open conflict shows the banner and resolves through the store", async () => {
     const user = userEvent.setup();
     const resolveConflict = vi.fn().mockResolvedValue(undefined);
     vi.mocked(useNoteStore).mockReturnValue({
@@ -375,91 +357,9 @@ describe("MobileNotePage — viewer→editor flow (REQ-EDIT-01..08)", () => {
         </Routes>
       </MemoryRouter>,
     );
-    await user.click(await screen.findByRole("button", { name: /editar/i }));
 
-    expect(screen.getByRole("alert")).toHaveTextContent("Esta nota cambió en otro dispositivo");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Esta nota cambió en otro dispositivo");
     await user.click(screen.getByRole("button", { name: "Usar la otra" }));
     await waitFor(() => expect(resolveConflict).toHaveBeenCalledWith(SAMPLE_NOTE.id, "theirs"));
-  });
-
-  it("does NOT mount NoteEditor by default — only after Editar is tapped", () => {
-    vi.mocked(useNoteStore).mockReturnValue({
-      notes: [SAMPLE_NOTE],
-      fetchNote: vi.fn().mockResolvedValue(SAMPLE_NOTE),
-    } as never);
-
-    const { container } = render(
-      <MemoryRouter initialEntries={["/notes/abc-123"]}>
-        <Routes>
-          <Route path="/notes/:id" element={<MobileNotePage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    // Default = viewer only.
-    expect(container.querySelector(".note-viewer")).toBeInTheDocument();
-    expect(container.querySelector(".note-editor")).not.toBeInTheDocument();
-    expect(
-      container.querySelector('[data-testid="editor-toolbar"]'),
-    ).not.toBeInTheDocument();
-  });
-
-  it("after tapping Editar, applies safe-area-inset-bottom padding on .note-editor-content (REQ-EDIT-05)", async () => {
-    const user = userEvent.setup();
-    vi.mocked(useNoteStore).mockReturnValue({
-      notes: [SAMPLE_NOTE],
-      fetchNote: vi.fn().mockResolvedValue(SAMPLE_NOTE),
-    } as never);
-
-    const { container } = render(
-      <MemoryRouter initialEntries={["/notes/abc-123"]}>
-        <Routes>
-          <Route path="/notes/:id" element={<MobileNotePage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /editar/i })).toBeInTheDocument();
-    });
-    await user.click(screen.getByRole("button", { name: /editar/i }));
-
-    // The mobile editor mounts `.note-editor-content` with
-    // `pb-[env(safe-area-inset-bottom)]` so the virtual keyboard
-    // never covers the last line.
-    await waitFor(() => {
-      expect(container.querySelector(".note-editor-content")).toBeInTheDocument();
-    });
-    expect(container.querySelector(".note-editor-content")?.className).toMatch(
-      /pb-\[env\(safe-area-inset-bottom\)\]/,
-    );
-  });
-
-  it("after tapping Editar, does NOT render wide-viewport Guardar / Cancelar buttons (mobile variant status-only)", async () => {
-    const user = userEvent.setup();
-    vi.mocked(useNoteStore).mockReturnValue({
-      notes: [SAMPLE_NOTE],
-      fetchNote: vi.fn().mockResolvedValue(SAMPLE_NOTE),
-    } as never);
-
-    render(
-      <MemoryRouter initialEntries={["/notes/abc-123"]}>
-        <Routes>
-          <Route path="/notes/:id" element={<MobileNotePage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /editar/i })).toBeInTheDocument();
-    });
-    await user.click(screen.getByRole("button", { name: /editar/i }));
-
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /guardar nota/i })).not.toBeInTheDocument();
-    });
-    expect(
-      screen.queryByRole("button", { name: /cancelar edición/i }),
-    ).not.toBeInTheDocument();
   });
 });

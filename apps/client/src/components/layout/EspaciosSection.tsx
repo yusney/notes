@@ -4,6 +4,7 @@ import { CreateTabDialog } from "../CreateTabDialog";
 import { DeleteTabDialog } from "../notes/DeleteTabDialog";
 import { RenameTabDialog } from "../notes/RenameTabDialog";
 import type { Tab } from "../../types";
+import { EditIcon, TrashIcon } from "../ui/icons";
 
 /**
  * EspaciosSection — mobile drawer section listing the user's tabs
@@ -108,7 +109,7 @@ export function EspaciosSection({ onClose }: EspaciosSectionProps) {
                     aria-label={`Renombrar espacio ${tab.name}`}
                     className="grid size-11 shrink-0 place-items-center text-text-secondary transition-colors hover:text-accent"
                   >
-                    <span aria-hidden="true">✎</span>
+                    <EditIcon size={14} />
                   </button>
                   <button
                     type="button"
@@ -117,7 +118,7 @@ export function EspaciosSection({ onClose }: EspaciosSectionProps) {
                     aria-label={`Eliminar espacio ${tab.name}`}
                     className="grid size-11 shrink-0 place-items-center text-text-secondary transition-colors hover:text-danger"
                   >
-                    <span aria-hidden="true">🗑</span>
+                    <TrashIcon size={14} />
                   </button>
                 </li>
               );

@@ -6,6 +6,8 @@ import { discoverAndRegisterGrammars } from "./grammarLoader";
 import { viewerExtensions, lowlight } from "./extensions";
 import type { Note } from "../../types";
 import { ShareDialog } from "../share/ShareDialog";
+import { EditIcon, NotesIcon, ShareIcon, StarIcon } from "../ui/icons";
+import { relativeDate } from "../../lib/relativeDate";
 
 /**
  * Mobile breakpoint (matches Tailwind `md:`). Module-local — not
@@ -28,6 +30,10 @@ interface NoteViewerProps {
    * caller does — the wide-viewport editor uses the separate NoteEditor).
    */
   readOnly?: boolean;
+  /** Space the note belongs to, shown in the header breadcrumb. */
+  spaceName?: string;
+  /** Favourite toggle in the header (shown when given). */
+  onToggleFavorite?: () => void;
 }
 
 /**
@@ -53,7 +59,7 @@ function useIsMobile(): boolean {
   return isMobile;
 }
 
-export function NoteViewer({ note, onEdit, readOnly = true }: NoteViewerProps) {
+export function NoteViewer({ note, onEdit, readOnly = true, spaceName, onToggleFavorite }: NoteViewerProps) {
   const [shareOpen, setShareOpen] = useState(false);
   const isMobile = useIsMobile();
 
@@ -92,60 +98,66 @@ export function NoteViewer({ note, onEdit, readOnly = true }: NoteViewerProps) {
   return (
     <div className="flex h-full w-full flex-1 flex-col overflow-hidden bg-surface">
       {/*
-        Header layout — mobile and wide-viewport diverge intentionally:
-        - Mobile (<768px): stack the title and action buttons vertically
-          and centre the whole block. The wide-viewport split layout (title
-          left, buttons right) wastes the middle of the bar on a narrow
-          viewport, leaves Compartir / Editar as small right-aligned
-          buttons, and forces the empty-state card below into a tall
-          blank scroll area. The stacked centred version gives the bar
-          visual weight and the buttons a touch-friendly width.
-        - Desktop (≥768px): mirror the original split layout so the
-          wide-viewport split-view UX stays byte-identical with the previous
-          surface (REQ-WIDE-01 / S9 visual-regression baseline).
+        Header: where the note lives ("Espacio / título"), then favourite,
+        Compartir and Editar. The title itself is the large heading in the
+        content below.
       */}
-      <div className="flex shrink-0 flex-col items-center gap-3 border-b border-border bg-surface-elevated px-4 py-4 md:flex-row md:justify-between md:gap-2 md:px-6 md:py-4">
-        <h1 className="text-center text-lg font-semibold text-text-primary truncate md:text-left md:text-xl md:min-w-0 md:flex-1">
-          {note.title}
-        </h1>
-        {/*
-          Action row — mobile and wide-viewport diverge:
-          - Mobile (<768px): `w-full` so the row covers the full
-            header width (minus the parent's `px-4`). The buttons
-            share the row evenly via `flex-1`, so Compartir and Editar
-            together span edge-to-edge of the header padding. No
-            `max-w` cap — capping at `max-w-xs` (320px) left a visible
-            whitespace gap on the right of wider phones, which the
-            user reported as "no cubre todo el ancho de la pantalla".
-          - Desktop (≥768px): `md:w-auto md:max-w-none md:justify-end`
-            reverts to the natural-width row aligned to the right of
-            the header (split layout per REQ-WIDE-01).
-        */}
-        <div className="flex w-full shrink-0 gap-2 md:w-auto md:max-w-none md:justify-end">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-surface-elevated px-6 py-3">
+        <p className="min-w-0 flex-1 truncate text-[13px] text-text-secondary" data-testid="viewer-breadcrumb">
+          {spaceName && (
+            <>
+              {spaceName}
+              <span aria-hidden="true" className="mx-1.5">/</span>
+            </>
+          )}
+          <span className="font-medium text-text-primary">{note.title}</span>
+        </p>
+        {onToggleFavorite && (
           <button
             type="button"
-            onClick={() => setShareOpen(true)}
-            aria-label="Compartir nota"
-            className="flex-1 border border-accent bg-accent-subtle px-3 py-2 text-sm font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:flex-none md:px-4 md:py-1.5"
+            onClick={onToggleFavorite}
+            aria-label={note.isFavorite ? "Quitar de favoritas" : "Marcar como favorita"}
+            aria-pressed={note.isFavorite ?? false}
+            className={`grid size-9 place-items-center rounded-lg transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${note.isFavorite ? "text-accent" : "text-text-secondary hover:text-text-primary"}`}
           >
-            Compartir
+            <StarIcon size={18} filled={note.isFavorite ?? false} />
           </button>
-          <button
-            type="button"
-            onClick={onEdit}
-            aria-label="Editar nota"
-            className="flex-1 bg-accent px-3 py-2 text-sm font-bold text-accent-text transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:flex-none md:px-4 md:py-1.5"
-          >
-            Editar
-          </button>
-        </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setShareOpen(true)}
+          aria-label="Compartir nota"
+          className="flex min-h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-[13px] font-medium text-text-primary transition-colors hover:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <ShareIcon size={16} />
+          Compartir
+        </button>
+        <button
+          type="button"
+          onClick={onEdit}
+          aria-label="Editar nota"
+          className="flex min-h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[13px] font-semibold text-accent-text transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+        >
+          <EditIcon size={16} strokeWidth={2} />
+          Editar
+        </button>
       </div>
 
       <ShareDialog noteId={note.id} isOpen={shareOpen} onClose={() => setShareOpen(false)} />
 
-      <div className="note-viewer flex-1 overflow-x-hidden overflow-y-auto px-4 md:px-8 py-6">
+      <div className="note-viewer flex-1 overflow-x-hidden overflow-y-auto px-4 py-6 md:px-8">
+        <header className="mx-auto mb-6 w-full max-w-3xl">
+          <h1 className="text-[34px] font-bold leading-tight tracking-tight text-text-primary">{note.title}</h1>
+          {relativeDate(note.updatedAt ?? note.createdAt) && (
+            <p className="mt-2 text-[13px] text-text-secondary">
+              Editada {relativeDate(note.updatedAt ?? note.createdAt).toLowerCase()}
+            </p>
+          )}
+        </header>
         {note.content ? (
-          <EditorContent editor={viewer} />
+          <div className="mx-auto w-full max-w-3xl">
+            <EditorContent editor={viewer} />
+          </div>
         ) : (
           // Empty-state for a brand-new note or one whose content the
           // user has cleared. Wrapped in a dashed-border card so the
@@ -175,13 +187,11 @@ export function NoteViewer({ note, onEdit, readOnly = true }: NoteViewerProps) {
               pane of the split-view layout (REQ-WIDE-01).
             */}
             <div className="flex w-full md:max-w-xs flex-col items-center gap-5 rounded-2xl border border-dashed border-border bg-surface-elevated/40 px-6 py-10">
-              <div aria-hidden="true" className="text-6xl leading-none">
-                📝
-              </div>
+              <NotesIcon size={48} strokeWidth={1.4} className="text-text-secondary" />
               <div>
                 <p className="text-base font-semibold text-text-primary">Esta nota está vacía</p>
                 <p className="mt-1 text-sm text-text-secondary">
-                  Tocá el botón de abajo para empezar a escribir.
+                  Usá el botón de abajo para empezar a escribir.
                 </p>
               </div>
               <button

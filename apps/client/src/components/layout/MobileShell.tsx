@@ -7,6 +7,9 @@ import { EspaciosSection } from "./EspaciosSection";
 import { SearchBar } from "../notes/SearchBar";
 import { useNoteStore } from "../../stores/useNoteStore";
 import { useMobileSearchStore } from "../../stores/useMobileSearchStore";
+import { BackIcon, ChevronDownIcon, MenuIcon } from "../ui/icons";
+import { OfflineStrip } from "../OfflineStrip";
+import { NoteHeaderActions, NoteHeaderSpace } from "../notes/NoteHeaderActions";
 
 /**
  * Mobile shell — single-column mobile-only chrome that wraps react-router's
@@ -49,7 +52,12 @@ import { useMobileSearchStore } from "../../stores/useMobileSearchStore";
 // the back chevron because they are a drill-down surface; the rest of
 // the mobile app stays on the menu-first navigation pattern.
 function shouldShowMenu(pathname: string): boolean {
-  return pathname === "/" || pathname === "/search" || pathname === "/new" || pathname === "/profile" || pathname === "/settings";
+  return isListRoute(pathname) || pathname === "/search" || pathname === "/new" || pathname === "/profile" || pathname === "/settings";
+}
+
+/** The note list routes: every note, or only the favourites. */
+function isListRoute(pathname: string): boolean {
+  return pathname === "/" || pathname === "/favorites";
 }
 
 // Route → AppBar title. Kept as a pure helper for easy unit-testing.
@@ -66,7 +74,7 @@ function shouldShowMenu(pathname: string): boolean {
 // search input sits at the same Y position as the hamburger button
 // (same flex row), not as a separate row below.
 function getMobileTitle(pathname: string): string {
-  if (pathname === "/") return "Notas";
+  if (isListRoute(pathname)) return "Notas";
   if (pathname === "/new") return "Nueva nota";
   if (pathname === "/search") return "";
   if (pathname === "/profile") return "Perfil";
@@ -112,7 +120,7 @@ export function MobileShell({ children }: MobileShellProps = {}) {
   // wide-viewport <main> hidden so the mobile <Outlet> owns the viewport.
   // eslint-disable-next-line react-doctor/no-mutable-in-deps
   useEffect(() => {
-    if (location.pathname !== "/") {
+    if (!isListRoute(location.pathname)) {
       useNoteStore.setState({ activeNoteId: null });
     }
   }, [location.pathname]);
@@ -120,6 +128,9 @@ export function MobileShell({ children }: MobileShellProps = {}) {
   const showMenu = shouldShowMenu(location.pathname);
   const title = getMobileTitle(location.pathname);
   const isSearchRoute = location.pathname === "/search";
+  const openNoteId = location.pathname.startsWith("/notes/")
+    ? decodeURIComponent(location.pathname.slice("/notes/".length))
+    : null;
 
   // Reset the mobile search query when the user navigates away from
   // /search so re-entering the route always shows a fresh empty input.
@@ -145,7 +156,7 @@ export function MobileShell({ children }: MobileShellProps = {}) {
       onClick={() => setSheetOpen(true)}
       className="grid size-11 place-items-center rounded text-text-secondary transition-colors hover:bg-surface hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
-      <span aria-hidden="true" className="text-2xl leading-none">≡</span>
+      <MenuIcon size={22} />
     </button>
   ) : (
     <button
@@ -155,7 +166,7 @@ export function MobileShell({ children }: MobileShellProps = {}) {
       onClick={handleBack}
       className="grid size-11 place-items-center rounded text-text-secondary transition-colors hover:bg-surface hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
-      <span aria-hidden="true" className="text-2xl leading-none">←</span>
+      <BackIcon size={22} />
     </button>
   );
 
@@ -176,12 +187,18 @@ export function MobileShell({ children }: MobileShellProps = {}) {
               debounceMs={0}
               variant="appbar"
             />
+          ) : isListRoute(location.pathname) ? (
+            <SpaceTitle onOpen={() => setSheetOpen(true)} />
+          ) : openNoteId ? (
+            <NoteHeaderSpace noteId={openNoteId} />
           ) : (
             title
           )
         }
         leading={leading}
+        trailing={openNoteId ? <NoteHeaderActions noteId={openNoteId} /> : undefined}
       />
+      <OfflineStrip className="mx-4 mt-2" />
       <main className="flex min-h-0 flex-1 overflow-hidden">
         {children !== undefined ? children : <Outlet />}
       </main>
@@ -191,6 +208,43 @@ export function MobileShell({ children }: MobileShellProps = {}) {
         onClose={() => setSheetOpen(false)}
         header={<EspaciosSection onClose={() => setSheetOpen(false)} />}
       />
+    </div>
+  );
+}
+
+/**
+ * The list header: which space is shown (or "Todas las notas") and how many
+ * notes it holds. Tapping it opens the spaces drawer, the same as the menu.
+ */
+function SpaceTitle({ onOpen }: { onOpen: () => void }) {
+  const spaceName = useNoteStore((s) =>
+    s.activeTabId ? (s.tabs.find((t) => t.id === s.activeTabId)?.name ?? null) : null
+  );
+  const count = useNoteStore((s) => s.totalCount);
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-2">
+      <h1 className="min-w-0">
+        <button
+          type="button"
+          data-testid="mobile-space-title"
+          onClick={onOpen}
+          aria-label={`Espacio: ${spaceName ?? "Todas las notas"}. Cambiar de espacio`}
+          className="flex min-h-11 min-w-0 max-w-full flex-col items-start justify-center rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <span className="text-[11px] font-medium leading-tight text-text-secondary">
+            {spaceName ? "Espacio" : "Notas"}
+          </span>
+          <span className="flex min-w-0 max-w-full items-center gap-1">
+            <span className="truncate text-lg font-bold leading-tight tracking-tight">
+              {spaceName ?? "Todas las notas"}
+            </span>
+            <ChevronDownIcon size={16} className="shrink-0 text-text-secondary" />
+          </span>
+        </button>
+      </h1>
+      <span className="ml-auto shrink-0 text-xs font-medium text-text-secondary" data-testid="mobile-space-count">
+        {count} {count === 1 ? "nota" : "notas"}
+      </span>
     </div>
   );
 }

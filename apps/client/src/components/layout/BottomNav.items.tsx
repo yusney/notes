@@ -6,33 +6,24 @@
  * the items from here.
  */
 import type { ReactNode } from "react";
+import { NotesIcon, PlusIcon, SearchIcon, StarIcon, UserIcon } from "../ui/icons";
 
 export interface BottomNavItem {
   label: string;
   path: string;
   icon: ReactNode;
+  /** The centre "create" action: drawn as a raised accent button. */
+  primary?: boolean;
 }
 
 /**
- * The 4-item mobile nav declared at module scope so other components
- * (PR2 `MobileShell`, deep-link handlers, future QA scripts) can
- * iterate the same set without re-declaring the configuration.
- *
- * Order is part of the contract — Material 3 / iOS HIG place the
- * primary CTA at index 3 of 4, so users develop cross-platform
- * muscle memory. Changing order is a breaking change.
- *
- * Visual: "Nueva" uses a FLAT solid '+' glyph (no filled background),
- * locked decision from #2207. The old floating "+" / FAB was removed
- * in favour of this tab; cf. REQ-LAY-02.
+ * The mobile nav, in order: Notas, Buscar, the centre "+" (Nueva nota),
+ * Favoritas, Perfil. Line icons, the create action raised in the middle.
  */
 export const BOTTOM_NAV_ITEMS: readonly BottomNavItem[] = [
-  { label: "Notas", path: "/", icon: <span aria-hidden="true">📝</span> },
-  { label: "Buscar", path: "/search", icon: <span aria-hidden="true">🔍</span> },
-  {
-    label: "Nueva",
-    path: "/new",
-    icon: <span data-testid="bottom-nav-icon-nueva" aria-hidden="true">+</span>,
-  },
-  { label: "Perfil", path: "/profile", icon: <span aria-hidden="true">👤</span> },
+  { label: "Notas", path: "/", icon: <NotesIcon size={24} /> },
+  { label: "Buscar", path: "/search", icon: <SearchIcon size={24} /> },
+  { label: "Nueva nota", path: "/new", icon: <PlusIcon size={26} strokeWidth={2.2} />, primary: true },
+  { label: "Favoritas", path: "/favorites", icon: <StarIcon size={24} /> },
+  { label: "Perfil", path: "/profile", icon: <UserIcon size={24} /> },
 ] as const;
