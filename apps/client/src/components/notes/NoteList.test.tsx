@@ -126,26 +126,37 @@ describe("NoteList", () => {
     expect(activeItem).toHaveAttribute("aria-current", "true");
   });
 
-  it("renders a button to create a new note", () => {
+  it("has no new-note button in the list header when it has notes (creation lives in the shell)", () => {
     render(
       <NoteList notes={mockNotes} activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={vi.fn()} />
     );
 
-    expect(screen.getByRole("button", { name: /nueva nota/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /nueva nota/i })).not.toBeInTheDocument();
   });
 
-  it("calls onCreateNote when new note button clicked", () => {
+  it("the empty state offers 'Nueva nota' which calls onCreateNote", () => {
     const onCreateNote = vi.fn();
     render(
-      <NoteList notes={mockNotes} activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={onCreateNote} />
+      <NoteList notes={[]} activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={onCreateNote} />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /nueva nota/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Nueva nota" }));
 
     expect(onCreateNote).toHaveBeenCalledTimes(1);
   });
 
-  it("renders a delete button for each note when onDeleteNote is provided", () => {
+  it("a search with no results offers 'Crear una nota nueva' which calls onCreateNote", () => {
+    const onCreateNote = vi.fn();
+    render(
+      <NoteList notes={[]} activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={onCreateNote} searchQuery="nada" />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Crear una nota nueva" }));
+
+    expect(onCreateNote).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders a delete button for each note when rowActions and onDeleteNote are provided", () => {
     render(
       <NoteList
         notes={mockNotes}
@@ -153,29 +164,53 @@ describe("NoteList", () => {
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onDeleteNote={vi.fn()}
+        rowActions
       />
     );
 
-    const deleteButtons = screen.getAllByRole("button", { name: /eliminar nota/i });
+    const deleteButtons = screen.getAllByRole("button", { name: "Eliminar nota" });
     expect(deleteButtons).toHaveLength(2);
+    expect(screen.getByTestId("note-delete-n1")).toBe(deleteButtons[0]);
   });
 
-  it("calls onDeleteNote with note id when delete button clicked", () => {
+  it("calls onDeleteNote with note id when delete button clicked, without opening the note", () => {
     const onDeleteNote = vi.fn();
+    const onNoteSelect = vi.fn();
     render(
       <NoteList
         notes={mockNotes}
         activeNoteId={null}
-        onNoteSelect={vi.fn()}
+        onNoteSelect={onNoteSelect}
         onCreateNote={vi.fn()}
         onDeleteNote={onDeleteNote}
+        rowActions
       />
     );
 
-    const deleteButtons = screen.getAllByRole("button", { name: /eliminar nota/i });
-    fireEvent.click(deleteButtons[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Eliminar nota" })[0]);
 
+    expect(onDeleteNote).toHaveBeenCalledTimes(1);
     expect(onDeleteNote).toHaveBeenCalledWith("n1");
+    expect(onNoteSelect).not.toHaveBeenCalled();
+  });
+
+  it("does not render the hover action buttons without rowActions, even with handlers", () => {
+    render(
+      <NoteList
+        notes={mockNotes}
+        tabs={[{ id: "t1", name: "Trabajo" }, { id: "t2", name: "Personal" }]}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+        onDeleteNote={vi.fn()}
+        onToggleFavorite={vi.fn()}
+        onMoveToTab={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole("button", { name: "Eliminar nota" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mover a otro espacio" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /favorita/i })).not.toBeInTheDocument();
   });
 
   it("renders Pagination when pagination prop is provided and totalCount > pageSize", () => {
@@ -308,7 +343,7 @@ const mockTabs: Tab[] = [
 ];
 
 describe("NoteList — tab badge eyebrow", () => {
-  it("renders the note's tab name as an eyebrow above the title when tabs prop is provided", () => {
+  it("names the note's space in the row meta (default showSpace)", () => {
     render(
       <NoteList
         notes={mockNotes}
@@ -319,16 +354,24 @@ describe("NoteList — tab badge eyebrow", () => {
       />
     );
 
-    // Both notes (mockNotes both have tabId "t1" → "Trabajo") show the eyebrow.
-    const eyebrows = screen.getAllByText("Trabajo");
-    expect(eyebrows.length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId("note-tab-eyebrow-n1")).toHaveTextContent("Trabajo");
+    expect(screen.getByTestId("note-tab-eyebrow-n2")).toHaveTextContent("Trabajo");
+  });
 
-    // The eyebrow sits BEFORE the title in DOM order (it's an eyebrow, not a suffix).
-    const firstEyebrow = eyebrows[0];
-    const firstTitle = screen.getByText("React Hooks Guide");
-    expect(
-      firstEyebrow.compareDocumentPosition(firstTitle) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
+  it("hides the space name when showSpace is false (a list already scoped to one space)", () => {
+    render(
+      <NoteList
+        notes={mockNotes}
+        tabs={mockTabs}
+        showSpace={false}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByTestId("note-tab-eyebrow-n1")).not.toBeInTheDocument();
+    expect(screen.queryByText("Trabajo")).not.toBeInTheDocument();
   });
 
   it("renders each note's own tab name when notes belong to different tabs", () => {
@@ -431,7 +474,7 @@ describe("NoteList — drag handle gutter layout", () => {
 
 // ── Favorite star button (must be a sibling of the select button) ─────────
 
-describe("NoteList — favorite star button", () => {
+describe("NoteList — favorite star button (rowActions)", () => {
   it("favorite button is a SIBLING of the select button (no nested <button>)", () => {
     render(
       <NoteList
@@ -440,19 +483,19 @@ describe("NoteList — favorite star button", () => {
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onToggleFavorite={vi.fn()}
+        rowActions
       />
     );
 
     const selectBtn = screen.getByRole("button", { name: /React Hooks Guide/i });
     // Scope to the FIRST note's favorite button (mockNotes has 2 notes → 2 favorite buttons).
-    const favBtn = screen.getAllByRole("button", { name: /favorito/i })[0];
+    const favBtn = screen.getAllByRole("button", { name: /favorita/i })[0];
 
     // No descendant buttons inside the select button — guards against <button> inside <button>.
     expect(selectBtn.querySelector("button")).toBeNull();
-    // Favorite is not nested inside the select button.
     expect(selectBtn.contains(favBtn)).toBe(false);
-    // Both share the same <li> parent (sibling relationship).
-    expect(favBtn.parentElement).toBe(selectBtn.parentElement);
+    // Both live in the same <li>.
+    expect(favBtn.closest("li")).toBe(selectBtn.closest("li"));
   });
 
   it("clicking the favorite button calls onToggleFavorite and does NOT trigger onNoteSelect", () => {
@@ -465,11 +508,11 @@ describe("NoteList — favorite star button", () => {
         onNoteSelect={onNoteSelect}
         onCreateNote={vi.fn()}
         onToggleFavorite={onToggleFavorite}
+        rowActions
       />
     );
 
-    const favBtn = screen.getByRole("button", { name: /favorito/i });
-    fireEvent.click(favBtn);
+    fireEvent.click(screen.getByRole("button", { name: "Marcar como favorita" }));
 
     expect(onToggleFavorite).toHaveBeenCalledWith("n1");
     expect(onNoteSelect).not.toHaveBeenCalled();
@@ -482,25 +525,43 @@ describe("NoteList — favorite star button", () => {
         activeNoteId={null}
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
+        rowActions
       />
     );
 
-    expect(screen.queryByRole("button", { name: /favorito/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /favorita/i })).not.toBeInTheDocument();
   });
 
-  it("favorite button reflects note.isFavorite via aria-pressed", () => {
+  it("favorite button reflects note.isFavorite via aria-pressed and label", () => {
     render(
       <NoteList
-        notes={[{ ...mockNotes[0], isFavorite: true }]}
+        notes={[{ ...mockNotes[0], isFavorite: true }, mockNotes[1]]}
         activeNoteId={null}
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onToggleFavorite={vi.fn()}
+        rowActions
       />
     );
 
-    const favBtn = screen.getByRole("button", { name: /favorito/i });
-    expect(favBtn).toHaveAttribute("aria-pressed", "true");
+    const on = screen.getByRole("button", { name: "Quitar de favoritas" });
+    expect(on).toHaveAttribute("aria-pressed", "true");
+    const off = screen.getByRole("button", { name: "Marcar como favorita" });
+    expect(off).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("without rowActions a favourite note shows a read-only 'Favorita' star, not a button", () => {
+    render(
+      <NoteList
+        notes={[{ ...mockNotes[0], isFavorite: true }, mockNotes[1]]}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+      />
+    );
+
+    expect(screen.getAllByRole("img", { name: "Favorita" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /marcar como favorita|quitar de favoritas/i })).not.toBeInTheDocument();
   });
 });
 
@@ -520,7 +581,7 @@ describe("NoteList — 'Mover a...' accessible menu", () => {
     { id: "t3", name: "Proyectos", createdAt: "2024-01-01" },
   ];
 
-  it("renders a 'Mover nota a otro espacio' trigger per note when onMoveToTab is provided", () => {
+  it("renders a 'Mover a otro espacio' trigger per note when rowActions and onMoveToTab are provided", () => {
     render(
       <NoteList
         notes={mockNotes}
@@ -529,10 +590,11 @@ describe("NoteList — 'Mover a...' accessible menu", () => {
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onMoveToTab={vi.fn()}
+        rowActions
       />
     );
 
-    const triggers = screen.getAllByRole("button", { name: /mover nota a otro espacio/i });
+    const triggers = screen.getAllByRole("button", { name: /mover a otro espacio/i });
     expect(triggers).toHaveLength(2);
   });
 
@@ -545,17 +607,18 @@ describe("NoteList — 'Mover a...' accessible menu", () => {
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onMoveToTab={vi.fn()}
+        rowActions
       />
     );
 
     const selectBtn = screen.getByRole("button", { name: /React Hooks Guide/i });
-    const trigger = screen.getAllByRole("button", { name: /mover nota a otro espacio/i })[0];
+    const trigger = screen.getAllByRole("button", { name: /mover a otro espacio/i })[0];
 
     // No descendant buttons inside the select button — guards against <button> inside <button>.
     expect(selectBtn.querySelector("button")).toBeNull();
     expect(selectBtn.contains(trigger)).toBe(false);
-    // Same parent = sibling relationship (mirrors the drag handle / favorite contract).
-    expect(trigger.parentElement).toBe(selectBtn.parentElement);
+    // Same <li> (mirrors the drag handle / favorite contract).
+    expect(trigger.closest("li")).toBe(selectBtn.closest("li"));
   });
 
   it("trigger declares aria-haspopup='dialog' to advertise it opens a dialog", () => {
@@ -567,10 +630,11 @@ describe("NoteList — 'Mover a...' accessible menu", () => {
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onMoveToTab={vi.fn()}
+        rowActions
       />
     );
 
-    const trigger = screen.getAllByRole("button", { name: /mover nota a otro espacio/i })[0];
+    const trigger = screen.getAllByRole("button", { name: /mover a otro espacio/i })[0];
     expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
   });
 
@@ -582,11 +646,12 @@ describe("NoteList — 'Mover a...' accessible menu", () => {
         activeNoteId={null}
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
+        rowActions
       />
     );
 
     expect(
-      screen.queryByRole("button", { name: /mover nota a otro espacio/i })
+      screen.queryByRole("button", { name: /mover a otro espacio/i })
     ).not.toBeInTheDocument();
   });
 
@@ -600,10 +665,11 @@ describe("NoteList — 'Mover a...' accessible menu", () => {
         onNoteSelect={onNoteSelect}
         onCreateNote={vi.fn()}
         onMoveToTab={vi.fn()}
+        rowActions
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /mover nota a otro espacio/i }));
+    fireEvent.click(screen.getByRole("button", { name: /mover a otro espacio/i }));
 
     expect(onNoteSelect).not.toHaveBeenCalled();
   });
@@ -617,10 +683,11 @@ describe("NoteList — 'Mover a...' accessible menu", () => {
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onMoveToTab={vi.fn()}
+        rowActions
       />
     );
 
-    fireEvent.click(screen.getAllByRole("button", { name: /mover nota a otro espacio/i })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /mover a otro espacio/i })[0]);
     await act(async () => {});
 
     const dialog = screen.getByRole("dialog");
@@ -642,11 +709,12 @@ describe("NoteList — 'Mover a...' accessible menu", () => {
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onMoveToTab={onMoveToTab}
+        rowActions
       />
     );
 
     // Open the menu for the FIRST note (n1, tabId=t1)
-    await user.click(screen.getAllByRole("button", { name: /mover nota a otro espacio/i })[0]);
+    await user.click(screen.getAllByRole("button", { name: /mover a otro espacio/i })[0]);
     // Click "Personal" (t2) in the dialog
     const dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: /personal/i }));
@@ -664,10 +732,11 @@ describe("NoteList — 'Mover a...' accessible menu", () => {
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onMoveToTab={onMoveToTab}
+        rowActions
       />
     );
 
-    fireEvent.click(screen.getAllByRole("button", { name: /mover nota a otro espacio/i })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /mover a otro espacio/i })[0]);
     await act(async () => {});
 
     const dialog = screen.getByRole("dialog");
@@ -693,10 +762,11 @@ describe("NoteList — 'Mover a...' accessible menu", () => {
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onMoveToTab={onMoveToTab}
+        rowActions
       />
     );
 
-    const trigger = screen.getAllByRole("button", { name: /mover nota a otro espacio/i })[0];
+    const trigger = screen.getAllByRole("button", { name: /mover a otro espacio/i })[0];
     trigger.focus();
     expect(trigger).toHaveFocus();
 
@@ -1086,7 +1156,7 @@ describe("NoteList — NoteActionSheet wiring (REQ-LIST-03)", () => {
     );
     // Sheet's title lives inside the dialog (act flush is required for the
     // modal to mount its title h2).
-    expect(screen.queryByText(/acciones de la nota/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("long-pressing a row mounts the action sheet with the note's title", () => {
@@ -1105,16 +1175,13 @@ describe("NoteList — NoteActionSheet wiring (REQ-LIST-03)", () => {
       vi.advanceTimersByTime(500);
     });
 
-    // The dialog title h2 ("Acciones de la nota") confirms the sheet is open.
-    const dialog = screen.getByRole("dialog");
+    // The sheet is a dialog titled by the note.
+    const dialog = screen.getByRole("dialog", { name: "React Hooks Guide" });
     expect(dialog).toBeInTheDocument();
-    expect(within(dialog).getByText(/acciones de la nota/i)).toBeInTheDocument();
-    // The note title appears in the sheet's body copy, scoped to the dialog
-    // to avoid the duplicate row title.
-    expect(within(dialog).getByText("React Hooks Guide")).toBeInTheDocument();
+    expect(within(dialog).getByRole("heading", { level: 2, name: "React Hooks Guide" })).toBeInTheDocument();
   });
 
-  it("the action sheet exposes an Eliminar option with the right data-testid", () => {
+  it("the action sheet exposes the move-to-trash delete option with the right data-testid", () => {
     render(
       <NoteList
         notes={mockNotes}
@@ -1134,7 +1201,7 @@ describe("NoteList — NoteActionSheet wiring (REQ-LIST-03)", () => {
       "note-action-sheet-option-delete",
     );
     expect(eliminarBtn).toBeInTheDocument();
-    expect(eliminarBtn).toHaveTextContent(/eliminar/i);
+    expect(eliminarBtn).toHaveTextContent("Mover a la papelera");
   });
 
   it("tapping Eliminar closes the sheet AND opens DeleteConfirmDialog", () => {
@@ -1159,7 +1226,7 @@ describe("NoteList — NoteActionSheet wiring (REQ-LIST-03)", () => {
     fireEvent.click(eliminarBtn);
 
     // Sheet closed.
-    expect(screen.queryByText(/acciones de la nota/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("note-action-sheet-option-delete")).not.toBeInTheDocument();
     // DeleteConfirmDialog opens with a Cancelar button (Cancelar renders
     // synchronously — no waiting for the share-warning fetch). We assert
     // on the cancel testid because it's stable across copy edits.
@@ -1190,59 +1257,22 @@ describe("NoteList — NoteActionSheet wiring (REQ-LIST-03)", () => {
       );
     });
 
-    expect(screen.queryByText(/acciones de la nota/i)).not.toBeInTheDocument();
-  });
-});
-
-// ── Mobile row density (REQ-LIST-02) ────────────────────────────────────────
-//
-// Spec: at ≤767px, each note row MUST render ≤56px of vertical space. The
-// tail `md:` variants are the gate — wide-viewport at ≥768px reads the `md:*`
-// overrides, mobile only sees the bare tokens. We assert the className
-// tokens directly (jsdom doesn't compute media queries, but Tailwind 4
-// emits the right CSS at build time; the contract is the source).
-
-describe("NoteList — mobile row density (REQ-LIST-02)", () => {
-  it("row button uses mobile-tight padding with md: wide-viewport revert (px-3 py-1.5 md:px-4 md:py-3)", () => {
-    render(
-      <NoteList
-        notes={mockNotes}
-        activeNoteId={null}
-        onNoteSelect={vi.fn()}
-        onCreateNote={vi.fn()}
-      />,
-    );
-
-    const row = screen.getByTestId("note-row-n1");
-    const classes = row.className;
-    // Mobile default is tighter (py-1.5 = 6px vs py-3 = 12px) — densifies
-    // the list per viewport on small screens.
-    expect(classes).toMatch(/\bpx-3\b/);
-    expect(classes).toMatch(/\bpy-1\.5\b/);
-    // Desktop ≥768px reverts to the original spacing via md: overrides.
-    expect(classes).toMatch(/\bmd:px-4\b/);
-    expect(classes).toMatch(/\bmd:py-3\b/);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("preview line is 1-line clamp on mobile and 2-line clamp on wide viewports", () => {
-    render(
+  it("the sheet offers favorite and move only when their handlers are given, and share always", () => {
+    const { unmount } = render(
       <NoteList notes={mockNotes} activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={vi.fn()} />,
     );
+    touchStart(screen.getByTestId("note-row-n1"));
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.getByTestId("note-action-sheet-option-share")).toBeInTheDocument();
+    expect(screen.queryByTestId("note-action-sheet-option-favorite")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("note-action-sheet-move-t2")).not.toBeInTheDocument();
+    unmount();
 
-    // The row contains a <p> for the preview. Find it directly via its
-    // content (the preview text from the mock note). After the v2 spec
-    // amendment, the preview is visible on mobile too (1-line clamp) so
-    // the user gets the full context — only the tag chip row remains
-    // hidden on mobile.
-    const preview = screen.getByText(/detailed guide about hooks/i);
-    const classes = preview.className;
-    // Mobile: 1-line clamp (visible).
-    expect(classes).toMatch(/\bline-clamp-1\b/);
-    // Desktop ≥768px: 2-line clamp override.
-    expect(classes).toMatch(/\bmd:line-clamp-2\b/);
-  });
-
-  it("tab eyebrow chip is visible on mobile AND wide-viewport (no responsive gate)", () => {
+    const onToggleFavorite = vi.fn();
+    const onMoveToTab = vi.fn();
     render(
       <NoteList
         notes={mockNotes}
@@ -1250,19 +1280,109 @@ describe("NoteList — mobile row density (REQ-LIST-02)", () => {
         activeNoteId={null}
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
+        onToggleFavorite={onToggleFavorite}
+        onMoveToTab={onMoveToTab}
+      />,
+    );
+    touchStart(screen.getByTestId("note-row-n1"));
+    act(() => { vi.advanceTimersByTime(500); });
+
+    fireEvent.click(screen.getByTestId("note-action-sheet-move-t2"));
+    expect(onMoveToTab).toHaveBeenCalledWith("n1", "t2");
+
+    touchStart(screen.getByTestId("note-row-n2"));
+    act(() => { vi.advanceTimersByTime(500); });
+    fireEvent.click(screen.getByTestId("note-action-sheet-option-favorite"));
+    expect(onToggleFavorite).toHaveBeenCalledWith("n2");
+  });
+});
+
+// ── Row content and list header ─────────────────────────────────────────────
+
+describe("NoteList — row content", () => {
+  it("shows the preview text of the note body, stripped of markup", () => {
+    render(
+      <NoteList
+        notes={[{ ...mockNotes[0], content: "<p>Hello <strong>world</strong></p>" }]}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
       />,
     );
 
-    // After the v2 spec amendment, the tab chip is rendered on both
-    // viewports so the user can see which Espacio a note belongs to.
-    // The wrapper <div> has no `hidden` class — only the tag chip row
-    // remains wide-viewport-only.
-    const eyebrowWrap = screen.getByTestId("note-tab-eyebrow-wrap-n1");
-    expect(eyebrowWrap.className).not.toMatch(/\bhidden\b/);
-    expect(eyebrowWrap.className).toMatch(/\bflex\b/);
+    expect(screen.getByTestId("note-row-n1")).toHaveTextContent("Hello world");
   });
 
-  it("tag chip row is hidden on mobile, visible on wide viewports (md:hidden)", () => {
+  it("shows 'Vacía' for a note whose body is known to be empty", () => {
+    render(
+      <NoteList
+        notes={[{ ...mockNotes[0], content: "", excerpt: "" }]}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("note-row-n1")).toHaveTextContent("Vacía");
+  });
+
+  it("previews a list item with the server's excerpt when its body was not loaded", () => {
+    render(
+      <NoteList
+        notes={[{ ...mockNotes[0], content: "", excerpt: "Tom & Jerry" }]}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+      />,
+    );
+
+    const row = screen.getByTestId("note-row-n1");
+    expect(row).toHaveTextContent("Tom & Jerry");
+    expect(row).not.toHaveTextContent("Vacía");
+  });
+
+  it("does not call a note empty when neither its body nor an excerpt is known", () => {
+    render(
+      <NoteList
+        notes={[{ ...mockNotes[0], content: "", excerpt: undefined }]}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("note-row-n1")).not.toHaveTextContent("Vacía");
+  });
+
+  it("decodes entities in the preview of a loaded body", () => {
+    render(
+      <NoteList
+        notes={[{ ...mockNotes[0], content: "<p>A &amp; B</p>" }]}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("note-row-n1")).toHaveTextContent("A & B");
+  });
+
+  it("shows the given empty message instead of the create prompt", () => {
+    render(
+      <NoteList
+        notes={[]}
+        activeNoteId={null}
+        onNoteSelect={vi.fn()}
+        onCreateNote={vi.fn()}
+        emptyMessage="Todavía no marcaste notas como favoritas."
+      />,
+    );
+
+    expect(screen.getByText("Todavía no marcaste notas como favoritas.")).toBeInTheDocument();
+    expect(screen.queryByText("Crea tu primera nota")).not.toBeInTheDocument();
+  });
+
+  it("does not render tag chips on rows", () => {
     const notesWithTags: Note[] = [
       {
         ...mockNotes[0],
@@ -1274,58 +1394,84 @@ describe("NoteList — mobile row density (REQ-LIST-02)", () => {
     ];
 
     render(
+      <NoteList notes={notesWithTags} activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={vi.fn()} />,
+    );
+
+    expect(screen.queryByText("react")).not.toBeInTheDocument();
+    expect(screen.queryByText("frontend")).not.toBeInTheDocument();
+  });
+
+  it("renders the same rows for both variants", () => {
+    const { rerender } = render(
+      <NoteList notes={mockNotes} variant="cards" activeNoteId="n1" onNoteSelect={vi.fn()} onCreateNote={vi.fn()} />,
+    );
+    expect(screen.getByTestId("note-row-n1")).toHaveAttribute("aria-current", "true");
+    expect(screen.getByTestId("note-row-n2")).not.toHaveAttribute("aria-current");
+
+    rerender(
+      <NoteList notes={mockNotes} variant="compact" activeNoteId="n1" onNoteSelect={vi.fn()} onCreateNote={vi.fn()} />,
+    );
+    expect(screen.getByTestId("note-row-n1")).toHaveAttribute("aria-current", "true");
+    expect(screen.getAllByTestId(/^note-row-/)).toHaveLength(2);
+  });
+});
+
+describe("NoteList — header (title, count, sort)", () => {
+  it("draws no header without a title", () => {
+    render(
+      <NoteList notes={mockNotes} activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={vi.fn()} />,
+    );
+
+    expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("note-list-count")).not.toBeInTheDocument();
+  });
+
+  it("shows the title and the number of rows by default", () => {
+    render(
+      <NoteList notes={mockNotes} title="Trabajo" activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={vi.fn()} />,
+    );
+
+    expect(screen.getByRole("heading", { level: 2, name: "Trabajo" })).toBeInTheDocument();
+    expect(screen.getByTestId("note-list-count")).toHaveTextContent("2 notas");
+  });
+
+  it("uses the count prop (e.g. the server total) and singularises 1", () => {
+    const { rerender } = render(
+      <NoteList notes={mockNotes} title="Todas" count={42} activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={vi.fn()} />,
+    );
+    expect(screen.getByTestId("note-list-count")).toHaveTextContent("42 notas");
+
+    rerender(
+      <NoteList notes={mockNotes} title="Todas" count={1} activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={vi.fn()} />,
+    );
+    expect(screen.getByTestId("note-list-count")).toHaveTextContent("1 nota");
+    expect(screen.getByTestId("note-list-count")).not.toHaveTextContent("1 notas");
+  });
+
+  it("shows the sort select in the header only when onSortChange is given", () => {
+    const { rerender } = render(
+      <NoteList notes={mockNotes} title="Todas" activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={vi.fn()} />,
+    );
+    expect(screen.queryByRole("combobox", { name: "Ordenar por" })).not.toBeInTheDocument();
+
+    rerender(
       <NoteList
-        notes={notesWithTags}
+        notes={mockNotes}
+        title="Todas"
+        sortBy="alphabetical"
+        onSortChange={vi.fn()}
         activeNoteId={null}
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
       />,
     );
-
-    const tagRow = screen.getByTestId("note-tags-n1");
-    // Wrapper <div> carries the responsive gate.
-    expect(tagRow.className).toMatch(/\bhidden\b/);
-    expect(tagRow.className).toMatch(/\bmd:flex\b/);
+    expect(screen.getByRole("combobox", { name: "Ordenar por" })).toHaveValue("alphabetical");
   });
+});
 
-  it("row mock geometry fits the ≤80px mobile contract (v2: tab + title + preview)", () => {
-    // After the v2 spec amendment, the mobile row shows the tab eyebrow
-    // chip + title + 1-line preview. Target row height: ~72-80px. We mock
-    // the row's rect to the spec limit; the actual height is driven by
-    // the Tailwind tokens asserted above.
-    const originalGetRect = Element.prototype.getBoundingClientRect;
-    Element.prototype.getBoundingClientRect = vi.fn(function (this: Element) {
-      if (this instanceof HTMLButtonElement && this.hasAttribute("data-testid") && this.getAttribute("data-testid")?.startsWith("note-row-")) {
-        return {
-          width: 327,
-          height: 76,
-          top: 0,
-          left: 0,
-          right: 327,
-          bottom: 76,
-          x: 0,
-          y: 0,
-          toJSON: () => ({}),
-        };
-      }
-      const fallback = originalGetRect.call(this);
-      return fallback.width === 0 && fallback.height === 0
-        ? { width: 800, height: 600, top: 0, left: 0, right: 800, bottom: 600, x: 0, y: 0, toJSON: () => ({}) }
-        : fallback;
-    });
-
-    try {
-      render(
-        <NoteList notes={mockNotes} activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={vi.fn()} />,
-      );
-      const row = screen.getByTestId("note-row-n1");
-      const rect = row.getBoundingClientRect();
-      // v2 spec: tab (12) + mb-1 (4) + title (18) + mt-1 (4) + preview (16) +
-      // py-2 (16) + li mb-1 (4) = 72px nominal. 80px gives a 8px buffer.
-      expect(rect.height).toBeLessThanOrEqual(80);
-    } finally {
-      Element.prototype.getBoundingClientRect = originalGetRect;
-    }
+describe("NoteList — infinite scroll", () => {
+  beforeEach(() => {
+    installIOMock();
   });
 
   it("infiniteScroll fires onLoadMore when the sentinel intersects the <ul> scroller (regression)", () => {
@@ -1356,78 +1502,5 @@ describe("NoteList — mobile row density (REQ-LIST-02)", () => {
     // Simulate the sentinel entering the scroller.
     io!.trigger(true);
     expect(onLoadMore).toHaveBeenCalledTimes(1);
-  });
-
-  // Regression coverage for the w-80 → w-full md:w-80 change. The container
-  // MUST be full-width on mobile (where MobileHomePage mounts it as the
-  // entire body) and fixed at md:w-80 only on wide viewports (where MainLayout
-  // still uses the 3-column sidebar layout). See git blame NoteList.tsx:152
-  // for the original report.
-  it("uses w-full on mobile and md:w-80 on wide viewports (regression: 320px hardcoded sidebar)", () => {
-    render(
-      <NoteList notes={mockNotes} activeNoteId={null} onNoteSelect={vi.fn()} onCreateNote={vi.fn()} />,
-    );
-    const list = screen.getByTestId("note-list");
-    expect(list.className).toContain("w-full");
-    expect(list.className).toContain("md:w-80");
-    expect(list.className).not.toMatch(/(^|\s)w-80(\s|$)/);
-  });
-});
-
-// ── Mobile trash button ───────────────────────────────────────────────────
-//
-// Mobile rows get an always-visible trash button on the right edge. It opens
-// the same DeleteConfirmDialog as long-press → Eliminar, which stays.
-
-describe("NoteList — mobile trash button", () => {
-  it("renders a visible trash button per row when showDeleteButton is set", () => {
-    render(
-      <NoteList
-        notes={mockNotes}
-        activeNoteId={null}
-        onNoteSelect={vi.fn()}
-        onCreateNote={vi.fn()}
-        showDeleteButton
-      />,
-    );
-
-    const buttons = screen.getAllByRole("button", { name: "Eliminar nota" });
-    expect(buttons).toHaveLength(mockNotes.length);
-    for (const button of buttons) {
-      expect(button.className).not.toMatch(/\bhidden\b/);
-      expect(button.className).toMatch(/\bsize-11\b/);
-    }
-  });
-
-  it("tapping the trash opens the delete confirmation without opening the note", () => {
-    const onNoteSelect = vi.fn();
-    render(
-      <NoteList
-        notes={mockNotes}
-        activeNoteId={null}
-        onNoteSelect={onNoteSelect}
-        onCreateNote={vi.fn()}
-        showDeleteButton
-      />,
-    );
-
-    fireEvent.click(screen.getByTestId(`note-trash-${mockNotes[0].id}`));
-
-    expect(screen.getByText(/eliminar nota/i, { selector: "h2" })).toBeInTheDocument();
-    expect(screen.getByTestId("delete-confirm-confirm")).toBeInTheDocument();
-    expect(onNoteSelect).not.toHaveBeenCalled();
-  });
-
-  it("does not render the trash button by default", () => {
-    render(
-      <NoteList
-        notes={mockNotes}
-        activeNoteId={null}
-        onNoteSelect={vi.fn()}
-        onCreateNote={vi.fn()}
-      />,
-    );
-
-    expect(screen.queryByRole("button", { name: "Eliminar nota" })).not.toBeInTheDocument();
   });
 });

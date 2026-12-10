@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import { MobileShell } from "./MobileShell";
-import { useNoteStore } from "../../stores/useNoteStore";
+import { useConnectivityStore } from "../../stores/useConnectivityStore";
+import { useAuthStore } from "../../stores/useAuthStore";
 
 /**
  * Tests for MobileShell (PR2 — shell-redesign-v1).
@@ -15,27 +16,38 @@ import { useNoteStore } from "../../stores/useNoteStore";
  * list↔main split-view from fighting the mobile single-column.
  */
 
-// Mock the note store so we can observe setState calls without
-// depending on the real Zustand instance. The hook returns an empty
-// default; the setState/getState surface lets us seed activeNoteId.
-//
-// `tabs-mobile-grouping` adds a new <EspaciosSection/> consumer inside
-// the SideSheet, which reads `tabs`, `activeTabId`, and `notes` and
-// invokes `setActiveTab` / `createTab`. Seed those too so the mobile
-// tests can render the drawer without crashing on `tabs.length`.
+// Mock the note store so we can observe setState calls without depending on
+// the real Zustand instance. The hook supports both `useNoteStore()` and
+// `useNoteStore(selector)` (SpaceTitle, NoteHeaderActions, EspaciosSection
+// read it with selectors); `storeState` is the single state object behind it,
+// and `setStateSpy` records the shell's `useNoteStore.setState` calls.
+const { storeState, setStateSpy, DEFAULT_STORE_STATE } = vi.hoisted(() => {
+  const DEFAULT_STORE_STATE = {
+    activeNoteId: null as string | null,
+    tabs: [] as Array<{ id: string; name: string; noteCount?: number }>,
+    activeTabId: null as string | null,
+    notes: [] as Array<Record<string, unknown>>,
+    totalCount: 0,
+    isFavoriteOnly: false,
+  };
+  return {
+    DEFAULT_STORE_STATE,
+    storeState: { ...DEFAULT_STORE_STATE } as Record<string, unknown>,
+    setStateSpy: vi.fn(),
+  };
+});
+
 vi.mock("../../stores/useNoteStore", () => {
-  const mockState: Record<string, unknown> = {
-    activeNoteId: null,
-    tabs: [],
-    activeTabId: null,
-    notes: [],
+  Object.assign(storeState, {
     setActiveTab: vi.fn(),
     createTab: vi.fn(),
-  };
-  const hook = vi.fn(() => mockState);
-  (hook as unknown as { getState: () => Record<string, unknown> }).getState = () => mockState;
-  (hook as unknown as { setState: (partial: Record<string, unknown>) => void }).setState = (partial) =>
-    Object.assign(mockState, partial);
+    toggleFavorite: vi.fn(),
+    moveNoteToTab: vi.fn(),
+  });
+  const hook = vi.fn((selector?: (s: Record<string, unknown>) => unknown) =>
+    selector ? selector(storeState) : storeState,
+  );
+  Object.assign(hook, { getState: () => storeState, setState: setStateSpy });
   return { useNoteStore: hook };
 });
 
@@ -64,15 +76,10 @@ function renderShellWithRoutes(initialPath: string, testId = "child") {
 
 describe("MobileShell (PR2 — shell-redesign-v1)", () => {
   beforeEach(() => {
-    vi.mocked(useNoteStore.getState as never);
-    (useNoteStore as unknown as { getState: () => { activeNoteId: string | null } }).getState = () => ({
-      activeNoteId: null,
-    });
-    (useNoteStore as unknown as { setState: (partial: { activeNoteId: string | null }) => void }).setState =
-      (partial) => {
-        const prev = (useNoteStore as unknown as { getState: () => { activeNoteId: string | null } }).getState();
-        Object.assign(prev, partial);
-      };
+    Object.assign(storeState, DEFAULT_STORE_STATE, { tabs: [], notes: [] });
+    setStateSpy.mockReset();
+    useConnectivityStore.setState({ isOffline: false });
+    useAuthStore.setState({ isAuthenticated: true });
   });
 
   it("renders an AppBar + BottomNav inside a `lg:hidden` root", () => {
@@ -101,6 +108,103 @@ describe("MobileShell (PR2 — shell-redesign-v1)", () => {
   it("renders the hamburger button on the / home route", () => {
     renderShell("/");
     expect(screen.getByTestId("mobile-menu-button")).toBeInTheDocument();
+  });
+
+  it("renders the hamburger and the space title on /favorites", () => {
+    renderShell("/favorites");
+    expect(screen.getByTestId("mobile-menu-button")).toBeInTheDocument();
+    expect(screen.getByTestId("mobile-space-title")).toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-back-button")).not.toBeInTheDocument();
+  });
+
+  it("the list title is an h1 naming 'Todas las notas' with the total count when no space is active", () => {
+    storeState.totalCount = 12;
+    renderShell("/");
+    const heading = screen.getByRole("heading", { level: 1 });
+    expect(heading).toContainElement(screen.getByTestId("mobile-space-title"));
+    expect(screen.getByTestId("mobile-space-title")).toHaveTextContent("Todas las notas");
+    expect(screen.getByTestId("mobile-space-count")).toHaveTextContent("12 notas");
+  });
+
+  it("the list title names the active space and singularises a count of 1", () => {
+    storeState.tabs = [{ id: "t1", name: "Trabajo" }];
+    storeState.activeTabId = "t1";
+    storeState.totalCount = 1;
+    renderShell("/");
+    expect(screen.getByTestId("mobile-space-title")).toHaveTextContent("Trabajo");
+    expect(screen.getByTestId("mobile-space-title")).not.toHaveTextContent("Todas las notas");
+    expect(screen.getByTestId("mobile-space-count").textContent).toBe("1 nota");
+  });
+
+  it("counts from the spaces' note counts, before the list request answers", () => {
+    storeState.tabs = [
+      { id: "t1", name: "Trabajo", noteCount: 150 },
+      { id: "t2", name: "Viajes", noteCount: 2 },
+    ];
+    storeState.totalCount = 0;
+    renderShell("/");
+    expect(screen.getByTestId("mobile-space-count")).toHaveTextContent("152 notas");
+
+    cleanup();
+    storeState.activeTabId = "t2";
+    renderShell("/");
+    expect(screen.getByTestId("mobile-space-count")).toHaveTextContent("2 notas");
+  });
+
+  it("titles the favourites view 'Favoritas' and counts only the favourites", () => {
+    storeState.tabs = [{ id: "t1", name: "Trabajo", noteCount: 150 }];
+    storeState.isFavoriteOnly = true;
+    storeState.totalCount = 1;
+    renderShell("/favorites");
+    expect(screen.getByTestId("mobile-space-title")).toHaveTextContent("Favoritas");
+    expect(screen.getByTestId("mobile-space-count").textContent).toBe("1 nota");
+  });
+
+  it("says the favourite filter is on when a space is chosen in Favoritas", () => {
+    storeState.tabs = [{ id: "t1", name: "Trabajo", noteCount: 20 }];
+    storeState.activeTabId = "t1";
+    storeState.isFavoriteOnly = true;
+    storeState.totalCount = 2;
+    renderShell("/favorites");
+    expect(screen.getByTestId("mobile-space-title")).toHaveTextContent("Favoritas del espacio");
+    expect(screen.getByTestId("mobile-space-title")).toHaveTextContent("Trabajo");
+    expect(screen.getByTestId("mobile-space-count")).toHaveTextContent("2 notas");
+  });
+
+  it("a malformed note link does not break the shell", () => {
+    renderShell("/notes/%E0%A4%A");
+    expect(screen.getByTestId("mobile-back-button")).toBeInTheDocument();
+  });
+
+  it("tapping the space title opens the spaces drawer", async () => {
+    const user = userEvent.setup();
+    renderShell("/");
+    await user.click(screen.getByTestId("mobile-space-title"));
+    expect(screen.getByRole("dialog", { name: /menú lateral/i })).toBeInTheDocument();
+  });
+
+  it("shows the inline offline strip under the AppBar only when offline and signed in", () => {
+    const { unmount } = renderShell("/");
+    expect(screen.queryByTestId("offline-strip")).not.toBeInTheDocument();
+    unmount();
+
+    useConnectivityStore.setState({ isOffline: true });
+    renderShell("/");
+    expect(screen.getByTestId("offline-strip")).toHaveTextContent("Sin conexión");
+  });
+
+  it("on /notes/:id the AppBar shows the note's space and the note actions", () => {
+    storeState.tabs = [{ id: "t1", name: "Trabajo" }];
+    storeState.notes = [
+      { id: "abc", title: "Mi nota", content: "", tabId: "t1", isFavorite: false, createdAt: "2024-01-01", updatedAt: "2024-01-01" },
+    ];
+    renderShell("/notes/abc");
+    const bar = screen.getByTestId("app-bar");
+    expect(bar).toHaveTextContent("Trabajo");
+    expect(screen.getByTestId("note-header-favorite")).toBeInTheDocument();
+    expect(screen.getByTestId("note-header-share")).toBeInTheDocument();
+    expect(screen.getByTestId("note-header-more")).toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-space-title")).not.toBeInTheDocument();
   });
 
   it("renders a back chevron on non-home routes (e.g. /notes/:id)", () => {
@@ -141,7 +245,7 @@ describe("MobileShell (PR2 — shell-redesign-v1)", () => {
     await user.click(screen.getByTestId("mobile-menu-button"));
     expect(screen.getByRole("dialog", { name: /menú lateral/i })).toBeInTheDocument();
     // Tap the search nav link — that triggers pathname change → sheet closes
-    await user.click(screen.getByRole("link", { name: /buscar/i }));
+    await user.click(screen.getByRole("link", { name: "Buscar" }));
     expect(screen.queryByRole("dialog", { name: /menú lateral/i })).not.toBeInTheDocument();
   });
 
@@ -193,18 +297,15 @@ describe("MobileShell (PR2 — shell-redesign-v1)", () => {
     expect(screen.queryByTestId("mobile-back-button")).not.toBeInTheDocument();
   });
 
-  it("overrides store-driven activeNoteId on non-home mobile routes (Outlet wins)", () => {
+  it.each(["/notes/abc", "/search", "/profile"])("overrides store-driven activeNoteId on %s (Outlet wins)", (path) => {
     // Seed the store with an activeNoteId BEFORE the shell mounts; PR2 must
     // call setState({ activeNoteId: null }) on mount of a non-home route so
     // the wide-viewport list↔main swap doesn't fight the mobile Outlet.
-    const setStateSpy = vi.fn();
-    (useNoteStore as unknown as { setState: typeof setStateSpy }).setState = setStateSpy;
-
     act(() => {
-      renderShell("/notes/abc");
+      renderShell(path);
     });
 
-    // On /notes/:id we must have cleared the activeNoteId at least once.
+    // On a non-list route we must have cleared the activeNoteId at least once.
     const calls = setStateSpy.mock.calls;
     const clearedCall = calls.find(
       (c) =>
@@ -216,15 +317,12 @@ describe("MobileShell (PR2 — shell-redesign-v1)", () => {
     expect(clearedCall, "MobileShell must reset activeNoteId on non-home route").toBeDefined();
   });
 
-  it("does NOT touch activeNoteId when the route is /", () => {
-    const setStateSpy = vi.fn();
-    (useNoteStore as unknown as { setState: typeof setStateSpy }).setState = setStateSpy;
-
+  it.each(["/", "/favorites"])("does NOT touch activeNoteId on the list route %s", (path) => {
     act(() => {
-      renderShell("/");
+      renderShell(path);
     });
 
-    // On / we do NOT proactively clear — wide-viewport layout may want to keep
+    // On a list route we do NOT proactively clear — wide-viewport layout may want to keep
     // its activeNoteId to render the empty state at the same place. (The
     // existing effect in MainLayout already does setActiveNote(null) on /.)
     const calls = setStateSpy.mock.calls;

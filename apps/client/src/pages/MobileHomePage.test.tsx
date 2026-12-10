@@ -4,6 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MobileHomePage } from "./MobileHomePage";
 
+const { updatePreferences } = vi.hoisted(() => ({
+  updatePreferences: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("../stores/usePreferencesStore", () => ({
+  usePreferencesStore: { getState: () => ({ updatePreferences }) },
+}));
+
 /**
  * MobileHomePage — content for the mobile home route (`/`).
  *
@@ -49,6 +56,12 @@ vi.mock("../stores/useNoteStore", () => {
     setActiveNote: vi.fn(),
     fetchTags: vi.fn().mockResolvedValue(undefined),
     fetchTabs: vi.fn().mockResolvedValue(undefined),
+    sortBy: "modification",
+    setSortBy: vi.fn(),
+    isFavoriteOnly: false,
+    setFavoriteFilter: vi.fn(),
+    toggleFavorite: vi.fn().mockResolvedValue(undefined),
+    moveNoteToTab: vi.fn().mockResolvedValue(undefined),
   };
   const hook = vi.fn(() => mockState);
   (hook as unknown as { getState: () => typeof mockState }).getState = () => mockState;
@@ -88,16 +101,22 @@ function mockStore(overrides: Record<string, unknown> = {}) {
     setActiveNote: vi.fn(),
     fetchTags: vi.fn().mockResolvedValue(undefined),
     fetchTabs: vi.fn().mockResolvedValue(undefined),
+    sortBy: "modification",
+    setSortBy: vi.fn(),
+    isFavoriteOnly: false,
+    setFavoriteFilter: vi.fn(),
+    toggleFavorite: vi.fn().mockResolvedValue(undefined),
+    moveNoteToTab: vi.fn().mockResolvedValue(undefined),
     // The user's saved copy was opened (see MainLayout).
     offlineOwner: "u1",
     ...overrides,
   } as never);
 }
 
-function renderPage(initialPath: string = "/") {
+function renderPage(initialPath: string = "/", favoritesOnly = false) {
   return render(
     <MemoryRouter initialEntries={[initialPath]}>
-      <MobileHomePage />
+      <MobileHomePage favoritesOnly={favoritesOnly} />
     </MemoryRouter>,
   );
 }
@@ -266,7 +285,7 @@ describe("MobileHomePage (PR3 hotfix — shell-redesign-v1)", () => {
     // Single-page list: the fallback button is hidden (no more data) and
     // a "— 1 notas —" end-of-list caption is rendered instead.
     expect(screen.queryByTestId("load-more")).not.toBeInTheDocument();
-    expect(screen.getByText(/—\s*1\s*notas\s*—/i)).toBeInTheDocument();
+    expect(screen.getByText(/—\s*1\s*nota\s*—/i)).toBeInTheDocument();
   });
 
   it("clicking 'Cargar más' calls useNoteStore.nextPage", async () => {
@@ -310,5 +329,133 @@ describe("MobileHomePage (PR3 hotfix — shell-redesign-v1)", () => {
     });
     renderPage();
     expect(nextPage).not.toHaveBeenCalled();
+  });
+
+  // ── Redesigned list header: chips, sort, favorites route ───────────────────
+
+  it("shows the Todas / Favoritas chips as links, Todas current on '/'", () => {
+    mockStore({ notes: [NOTE], filteredNotes: () => [NOTE] });
+    renderPage("/");
+
+    const all = screen.getByRole("link", { name: "Todas" });
+    const fav = screen.getByRole("link", { name: "Favoritas" });
+    expect(all).toHaveAttribute("href", "/");
+    expect(fav).toHaveAttribute("href", "/favorites");
+    expect(all).toHaveAttribute("aria-current", "page");
+    expect(fav).not.toHaveAttribute("aria-current");
+  });
+
+  it("on the favorites route the Favoritas chip is current", () => {
+    mockStore({ notes: [NOTE], filteredNotes: () => [NOTE], isFavoriteOnly: true });
+    renderPage("/favorites", true);
+
+    expect(screen.getByRole("link", { name: "Favoritas" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Todas" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("the favorites route turns the store's favorite filter on and reloads the list", () => {
+    const setFavoriteFilter = vi.fn();
+    const fetchNotes = vi.fn().mockResolvedValue(undefined);
+    mockStore({
+      notes: [NOTE],
+      filteredNotes: () => [NOTE],
+      isFavoriteOnly: false,
+      activeTabId: "tab-1",
+      setFavoriteFilter,
+      fetchNotes,
+    });
+    renderPage("/favorites", true);
+
+    expect(setFavoriteFilter).toHaveBeenCalledWith(true);
+    expect(fetchNotes).toHaveBeenCalledWith("tab-1");
+  });
+
+  it("the all-notes route turns the filter back off when it was on", () => {
+    const setFavoriteFilter = vi.fn();
+    const fetchNotes = vi.fn().mockResolvedValue(undefined);
+    mockStore({
+      notes: [NOTE],
+      filteredNotes: () => [NOTE],
+      isFavoriteOnly: true,
+      setFavoriteFilter,
+      fetchNotes,
+    });
+    renderPage("/", false);
+
+    expect(setFavoriteFilter).toHaveBeenCalledWith(false);
+    expect(fetchNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not touch the filter or refetch when the store already matches the route", () => {
+    const setFavoriteFilter = vi.fn();
+    const fetchNotes = vi.fn().mockResolvedValue(undefined);
+    mockStore({
+      notes: [NOTE],
+      filteredNotes: () => [NOTE],
+      isFavoriteOnly: false,
+      setFavoriteFilter,
+      fetchNotes,
+    });
+    renderPage("/", false);
+
+    expect(setFavoriteFilter).not.toHaveBeenCalled();
+    expect(fetchNotes).not.toHaveBeenCalled();
+  });
+
+  it("leaves a filter changed elsewhere alone while the route stays the same (desktop sidebar)", () => {
+    const setFavoriteFilter = vi.fn();
+    const fetchNotes = vi.fn().mockResolvedValue(undefined);
+    const base = { notes: [NOTE], filteredNotes: () => [NOTE], setFavoriteFilter, fetchNotes };
+    mockStore({ ...base, isFavoriteOnly: false });
+    const { rerender } = renderPage("/", false);
+
+    // The sidebar turns favourites on without leaving "/".
+    mockStore({ ...base, isFavoriteOnly: true });
+    rerender(
+      <MemoryRouter initialEntries={["/"]}>
+        <MobileHomePage favoritesOnly={false} />
+      </MemoryRouter>,
+    );
+
+    expect(setFavoriteFilter).not.toHaveBeenCalled();
+    expect(fetchNotes).not.toHaveBeenCalled();
+  });
+
+  it("favorites route with no favourites shows the hint instead of the empty-state CTA", () => {
+    mockStore({ notes: [], filteredNotes: () => [], isFavoriteOnly: true });
+    renderPage("/favorites", true);
+
+    expect(screen.getByText(/todavía no marcaste notas como favoritas/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("empty-state")).not.toBeInTheDocument();
+    // The filter bar stays so the user can go back to every note.
+    expect(screen.getByRole("link", { name: "Todas" })).toBeInTheDocument();
+  });
+
+  it("changing the sort updates the store, saves the preference and reloads", async () => {
+    const user = userEvent.setup();
+    const setSortBy = vi.fn();
+    const fetchNotes = vi.fn().mockResolvedValue(undefined);
+    mockStore({ notes: [NOTE], filteredNotes: () => [NOTE], setSortBy, fetchNotes, activeTabId: "tab-1" });
+    renderPage();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Ordenar por" }), "alphabetical");
+
+    expect(setSortBy).toHaveBeenCalledWith("alphabetical");
+    expect(updatePreferences).toHaveBeenCalledWith({ sortBy: "alphabetical" });
+    expect(fetchNotes).toHaveBeenCalledWith("tab-1");
+  });
+
+  it("names the space on each card only when no space is active", () => {
+    const tabs = [{ id: "tab-1", name: "Trabajo" }];
+    const { unmount } = (() => {
+      mockStore({ notes: [NOTE], filteredNotes: () => [NOTE], tabs, activeTabId: null });
+      return renderPage();
+    })();
+    expect(screen.getByTestId("note-tab-eyebrow-n-1")).toHaveTextContent("Trabajo");
+    unmount();
+
+    mockStore({ notes: [NOTE], filteredNotes: () => [NOTE], tabs, activeTabId: "tab-1" });
+    renderPage();
+    expect(screen.queryByTestId("note-tab-eyebrow-n-1")).not.toBeInTheDocument();
   });
 });

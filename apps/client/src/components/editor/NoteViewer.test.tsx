@@ -91,9 +91,44 @@ describe("NoteViewer", () => {
     <MemoryRouter>{children}</MemoryRouter>
   );
 
-  it("renders the note title", () => {
+  it("renders the note title as the page heading", () => {
     render(<NoteViewer note={mockNote} onEdit={vi.fn()} />, { wrapper: routerWrapper });
-    expect(screen.getByText("Viewer Note")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Viewer Note" })).toBeInTheDocument();
+  });
+
+  it("the header breadcrumb reads 'Espacio / título' when a space name is given", () => {
+    render(<NoteViewer note={mockNote} onEdit={vi.fn()} spaceName="Trabajo" />, { wrapper: routerWrapper });
+    const crumb = screen.getByTestId("viewer-breadcrumb");
+    expect(crumb).toHaveTextContent("Trabajo");
+    expect(crumb).toHaveTextContent("Viewer Note");
+    expect(crumb.textContent).toMatch(/Trabajo\s*\/\s*Viewer Note/);
+  });
+
+  it("the breadcrumb shows only the title without a space name", () => {
+    render(<NoteViewer note={mockNote} onEdit={vi.fn()} />, { wrapper: routerWrapper });
+    expect(screen.getByTestId("viewer-breadcrumb").textContent).toBe("Viewer Note");
+  });
+
+  it("shows a favorite toggle only when onToggleFavorite is given, labelled by state", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<NoteViewer note={mockNote} onEdit={vi.fn()} />, { wrapper: routerWrapper });
+    expect(screen.queryByRole("button", { name: /favorita/i })).not.toBeInTheDocument();
+    unmount();
+
+    const onToggleFavorite = vi.fn();
+    const { rerender } = render(
+      <NoteViewer note={mockNote} onEdit={vi.fn()} onToggleFavorite={onToggleFavorite} />,
+      { wrapper: routerWrapper },
+    );
+    const star = screen.getByRole("button", { name: "Marcar como favorita" });
+    expect(star).toHaveAttribute("aria-pressed", "false");
+    await user.click(star);
+    expect(onToggleFavorite).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <NoteViewer note={{ ...mockNote, isFavorite: true }} onEdit={vi.fn()} onToggleFavorite={onToggleFavorite} />,
+    );
+    expect(screen.getByRole("button", { name: "Quitar de favoritas" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("renders the viewer content area", () => {
@@ -286,62 +321,6 @@ describe("NoteViewer — mobile surface mirrors wide-viewport (Compartir + Edita
 
     await user.click(screen.getByRole("button", { name: /editar/i }));
     expect(onEdit).toHaveBeenCalledTimes(1);
-  });
-
-  it("stacks the header vertically + centres title + buttons on mobile (≤767px)", () => {
-    // Regression guard for the "no está centrado / no cubre todo"
-    // report. The previous split layout (title left, buttons right)
-    // wasted the middle of the bar on a narrow viewport. The mobile
-    // header now stacks vertically and centres the title + the
-    // buttons-row. The action row is `w-full` (no `max-w` cap) so
-    // Compartir + Editar together cover the full header width on
-    // wider phones instead of leaving whitespace on the right.
-    setMobileViewport(true);
-
-    const { container } = renderViewer();
-
-    // The header root is the first flex container inside the viewer's
-    // outer wrapper. We assert by its stacking + centring classes.
-    const header = container.querySelector(".flex.shrink-0.flex-col");
-    expect(header).toBeInTheDocument();
-    expect(header?.className).toMatch(/items-center/);
-
-    // The title is centred on mobile.
-    const title = container.querySelector("h1");
-    expect(title?.className).toMatch(/text-center/);
-
-    // The buttons row covers the full header width on mobile — no
-    // `max-w-xs` cap that would leave whitespace on the sides.
-    const buttonRow = header?.querySelector("div.flex.w-full");
-    expect(buttonRow).toBeInTheDocument();
-    expect(buttonRow?.className).not.toMatch(/max-w-xs/);
-
-    // Each button takes flex-1 so they share the row evenly.
-    const buttons = buttonRow?.querySelectorAll("button");
-    buttons?.forEach((btn) => {
-      expect(btn.className).toMatch(/flex-1/);
-    });
-  });
-
-  it("uses the split (title left, buttons right) layout on wide viewports (≥768px)", () => {
-    // REQ-WIDE-01 / S9: the wide-viewport split-view surface must stay
-    // byte-identical with the pre-mobile-v1 baseline. The mobile stack
-    // is opt-in via Tailwind responsive classes — `md:` reverts the
-    // header back to the row layout.
-    setMobileViewport(false);
-
-    const { container } = renderViewer();
-
-    const header = container.querySelector(".flex.shrink-0.flex-col");
-    // On wide viewports the flex-col class is overridden by md:flex-row.
-    // Tailwind applies the responsive class, so the DOM keeps both
-    // classes — we assert the responsive override is present.
-    expect(header?.className).toMatch(/md:flex-row/);
-    expect(header?.className).toMatch(/md:justify-between/);
-
-    // Title aligns left on wide viewports.
-    const title = container.querySelector("h1");
-    expect(title?.className).toMatch(/md:text-left/);
   });
 });
 

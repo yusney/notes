@@ -30,7 +30,8 @@ public class SearchNotesQueryHandler : IRequestHandler<SearchNotesQuery, Result<
         var dtos = notes.Select(n => new NoteDto(
             n.Id, n.TabId, n.Title, n.Language, n.CreatedAt, n.UpdatedAt,
             n.Tags.Select(t => new TagDto(t.Id, t.Name)).ToList(),
-            n.IsFavorite, n.FavoritedAt, n.Version
+            n.IsFavorite, n.FavoritedAt, n.Version,
+            NoteExcerpt.From(n.Content)
         )).ToList();
 
         var paged = new PagedResult<NoteDto>(dtos, total, request.Page, request.PageSize);

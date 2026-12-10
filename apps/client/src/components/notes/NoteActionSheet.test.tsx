@@ -1,39 +1,26 @@
 /**
- * Tests for NoteActionSheet — the mobile long-press context menu.
- *
- * Closes the action flow opened by REQ-LIST-03 in `mobile-note-list-polish`.
- * Wraps the project's native-`<dialog>` Modal primitive (same pattern as
- * MoveToTabMenu), so we get focus trap + Escape handling for free.
- *
- * Spec coverage:
- *   - Renders dialog only when open=true (mounted while open; null while closed).
- *   - Shows the note title as the dialog subject.
- *   - Lists every action passed via `actions` prop with `data-testid` hooks
- *     and 44x44px touch targets.
- *   - Tapping an action button invokes `onAction(kind)` and closes the sheet.
- *   - Escape closes (native `<dialog>` cancel) WITHOUT firing any action.
+ * Tests for NoteActionSheet — the note actions bottom sheet (long press on
+ * the list, "Más acciones" in the note header). A native `<dialog>`, so
+ * Escape and focus handling come from the platform.
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NoteActionSheet } from "./NoteActionSheet";
+import type { Tab } from "../../types";
 
-const ACTIONS = [
-  { kind: "delete", label: "Eliminar", icon: "🗑" },
-];
+const TABS = [
+  { id: "t1", name: "General" },
+  { id: "t2", name: "Trabajo" },
+  { id: "t3", name: "Ideas" },
+] as Tab[];
 
-function renderSheet(
-  props: Partial<Parameters<typeof NoteActionSheet>[0]> = {},
-) {
-  return render(
-    <NoteActionSheet
-      open={props.open ?? true}
-      onClose={props.onClose ?? vi.fn()}
-      noteTitle={props.noteTitle ?? "My Test Note"}
-      actions={props.actions ?? ACTIONS}
-      onAction={props.onAction ?? vi.fn()}
-    />,
+function renderSheet(props: Partial<Parameters<typeof NoteActionSheet>[0]> = {}) {
+  const onClose = vi.fn();
+  const utils = render(
+    <NoteActionSheet open noteTitle="My Test Note" onClose={onClose} {...props} />,
   );
+  return { onClose, ...utils };
 }
 
 describe("NoteActionSheet", () => {
@@ -42,98 +29,125 @@ describe("NoteActionSheet", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("renders a dialog with the note title visible", async () => {
-    renderSheet({ noteTitle: "My Test Note" });
+  it("renders a dialog titled by the note, with the optional subtitle", async () => {
+    renderSheet({ subtitle: "En General · editada hoy" });
     await act(async () => {});
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(screen.getByText("My Test Note")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "My Test Note" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "My Test Note" })).toBeInTheDocument();
+    expect(screen.getByText("En General · editada hoy")).toBeInTheDocument();
   });
 
-  it("renders one button per action with the right label and test id", async () => {
-    renderSheet();
+  it("shows only the actions whose handler is given", async () => {
+    renderSheet({ onDelete: vi.fn() });
     await act(async () => {});
-
-    const btn = screen.getByTestId("note-action-sheet-option-delete");
-    expect(btn).toBeInTheDocument();
-    expect(btn).toHaveTextContent(/eliminar/i);
+    expect(screen.getByTestId("note-action-sheet-option-delete")).toHaveTextContent("Mover a la papelera");
+    expect(screen.queryByTestId("note-action-sheet-option-favorite")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("note-action-sheet-option-share")).not.toBeInTheDocument();
+    expect(screen.queryByText("Mover a…")).not.toBeInTheDocument();
   });
 
-  it("renders each action with at least 44x44px touch targets (min-h-11 min-w-11)", async () => {
-    renderSheet();
-    await act(async () => {});
-
-    const btn = screen.getByTestId("note-action-sheet-option-delete");
-    expect(btn.className).toMatch(/\bmin-h-11\b/);
-    expect(btn.className).toMatch(/\bmin-w-11\b/);
-  });
-
-  it("tapping an action button calls onAction(kind) exactly once", async () => {
+  it("each action runs its handler exactly once and closes the sheet", async () => {
     const user = userEvent.setup();
-    const onAction = vi.fn();
-    renderSheet({ onAction });
+    const onToggleFavorite = vi.fn();
+    const onShare = vi.fn();
+    const onDelete = vi.fn();
+    const { onClose } = renderSheet({ onToggleFavorite, onShare, onDelete });
     await act(async () => {});
+
+    await user.click(screen.getByTestId("note-action-sheet-option-favorite"));
+    expect(onToggleFavorite).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByTestId("note-action-sheet-option-share"));
+    expect(onShare).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(2);
 
     await user.click(screen.getByTestId("note-action-sheet-option-delete"));
-
-    expect(onAction).toHaveBeenCalledTimes(1);
-    expect(onAction).toHaveBeenCalledWith("delete");
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(3);
   });
 
-  it("tapping an action button also closes the sheet (calls onClose)", async () => {
+  it("the favorite action is labelled by the current state", async () => {
+    const { rerender } = renderSheet({ onToggleFavorite: vi.fn(), isFavorite: false });
+    await act(async () => {});
+    expect(screen.getByTestId("note-action-sheet-option-favorite")).toHaveTextContent("Marcar como favorita");
+
+    rerender(<NoteActionSheet open noteTitle="n" onClose={vi.fn()} onToggleFavorite={vi.fn()} isFavorite />);
+    expect(screen.getByTestId("note-action-sheet-option-favorite")).toHaveTextContent("Quitar de favoritas");
+  });
+
+  it("tapping a space chip calls onMove with that tab id and closes the sheet", async () => {
     const user = userEvent.setup();
-    const onClose = vi.fn();
-    renderSheet({ onClose });
+    const onMove = vi.fn();
+    const { onClose } = renderSheet({ tabs: TABS, currentTabId: "t1", onMove });
     await act(async () => {});
 
-    await user.click(screen.getByTestId("note-action-sheet-option-delete"));
+    expect(screen.getByText("Mover a…")).toBeInTheDocument();
+    await user.click(screen.getByTestId("note-action-sheet-move-t3"));
 
+    expect(onMove).toHaveBeenCalledTimes(1);
+    expect(onMove).toHaveBeenCalledWith("t3");
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("Escape closes the sheet without firing onAction", async () => {
-    const onAction = vi.fn();
-    const onClose = vi.fn();
-    renderSheet({ onAction, onClose });
+  it("the note's current space chip is disabled and cannot be picked", async () => {
+    const user = userEvent.setup();
+    const onMove = vi.fn();
+    renderSheet({ tabs: TABS, currentTabId: "t1", onMove });
     await act(async () => {});
 
-    const dialog = screen.getByRole("dialog");
+    const current = screen.getByTestId("note-action-sheet-move-t1");
+    expect(current).toBeDisabled();
+    expect(screen.getByTestId("note-action-sheet-move-t2")).toBeEnabled();
+    await user.click(current);
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it("hides 'Mover a…' with a single space or without onMove", async () => {
+    const { rerender } = renderSheet({ tabs: [TABS[0]], currentTabId: "t1", onMove: vi.fn() });
+    await act(async () => {});
+    expect(screen.queryByText("Mover a…")).not.toBeInTheDocument();
+
+    rerender(<NoteActionSheet open noteTitle="n" onClose={vi.fn()} tabs={TABS} currentTabId="t1" />);
+    expect(screen.queryByText("Mover a…")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("note-action-sheet-move-t2")).not.toBeInTheDocument();
+  });
+
+  it("action buttons keep 44px touch targets (min-h-11 / min-w-11 or taller)", async () => {
+    renderSheet({ onDelete: vi.fn(), tabs: TABS, currentTabId: "t1", onMove: vi.fn() });
+    await act(async () => {});
+    expect(screen.getByTestId("note-action-sheet-option-delete").className).toMatch(/\bmin-h-1[1-9]\b/);
+    expect(screen.getByTestId("note-action-sheet-move-t2").className).toMatch(/\bmin-h-11\b/);
+    expect(screen.getByTestId("note-action-sheet-cancel").className).toMatch(/\bmin-h-11\b/);
+  });
+
+  it("Escape closes the sheet without firing any action", async () => {
+    const onDelete = vi.fn();
+    const { onClose } = renderSheet({ onDelete });
+    await act(async () => {});
+
     await act(async () => {
-      dialog.dispatchEvent(
-        new Event("cancel", { bubbles: true, cancelable: true }),
-      );
+      screen.getByRole("dialog").dispatchEvent(new Event("cancel", { bubbles: true, cancelable: true }));
     });
 
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onAction).not.toHaveBeenCalled();
-  });
-
-  it("renders multiple actions when more are passed", async () => {
-    renderSheet({
-      actions: [
-        { kind: "delete", label: "Eliminar", icon: "🗑" },
-        { kind: "share", label: "Compartir", icon: "🔗" },
-      ],
-    });
-    await act(async () => {});
-
-    expect(
-      screen.getByTestId("note-action-sheet-option-delete"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByTestId("note-action-sheet-option-share"),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/compartir/i)).toBeInTheDocument();
+    expect(onDelete).not.toHaveBeenCalled();
   });
 
   it("has a Cancelar button that closes the sheet without firing an action", async () => {
-    const onClose = vi.fn();
-    const onAction = vi.fn();
-    renderSheet({ onClose, onAction });
+    const onDelete = vi.fn();
+    const { onClose } = renderSheet({ onDelete });
     await act(async () => {});
 
     await userEvent.click(screen.getByTestId("note-action-sheet-cancel"));
 
     expect(onClose).toHaveBeenCalledOnce();
-    expect(onAction).not.toHaveBeenCalled();
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+  it("tapping outside the sheet closes it", async () => {
+    const onClose = vi.fn();
+    render(<NoteActionSheet open noteTitle="n" onClose={onClose} />);
+    screen.getByTestId("note-action-sheet-backdrop").click();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

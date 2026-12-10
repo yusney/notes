@@ -532,7 +532,7 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Título de la nota"
-          className="w-full border-none bg-transparent text-4xl font-semibold tracking-tight text-text-primary outline-none placeholder:text-text-secondary"
+          className={`w-full border-none bg-transparent font-semibold tracking-tight text-text-primary outline-none placeholder:text-text-secondary ${isMobile ? "text-[28px] font-bold leading-tight" : "text-4xl"}`}
         />
       </div>
 
@@ -553,7 +553,7 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
       <div
         className={
           isMobile
-            ? "note-editor flex min-h-0 flex-1 flex-col overflow-hidden border-x-0 border-t border-b-0 border-border bg-surface-elevated"
+            ? "note-editor flex min-h-0 flex-1 flex-col overflow-hidden bg-surface"
             : "note-editor mx-auto w-full max-w-4xl min-h-0 flex-1 overflow-hidden border border-b-0 border-border bg-surface-elevated flex flex-col"
         }
       >

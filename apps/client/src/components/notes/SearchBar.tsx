@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { SearchIcon } from "../ui/icons";
 
 interface SearchBarProps {
   onSearch: (query: string) => void;
@@ -54,12 +55,11 @@ export function SearchBar({
   return (
     <div className={isAppBar ? "w-full" : undefined}>
       <div className="relative flex items-center">
-        <span
-          className={`absolute text-text-secondary ${isAppBar ? "left-2.5 text-sm" : "left-3"}`}
-          aria-hidden="true"
-        >
-          🔍
-        </span>
+        <SearchIcon
+          size={16}
+          strokeWidth={2}
+          className={`pointer-events-none absolute text-text-secondary ${isAppBar ? "left-2.5" : "left-3"}`}
+        />
         <input
           type="search"
           name="note-search"

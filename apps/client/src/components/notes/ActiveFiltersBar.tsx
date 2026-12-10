@@ -75,7 +75,7 @@ export function ActiveFiltersBar({
           <FilterPill key={tag.id} label={tag.name} onRemove={() => onRemoveTag(tag.id)} />
         ))}
         {isFavoriteOnly && (
-          <FilterPill label="★ Solo favoritos" onRemove={onClearFavorites} />
+          <FilterPill label="Favoritas" onRemove={onClearFavorites} />
         )}
       </ul>
     </div>

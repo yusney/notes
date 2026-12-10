@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { NoteList } from "./NoteList";
 import type { Note } from "../../types";
 
@@ -17,7 +17,7 @@ const makeNote = (overrides: Partial<Note> = {}): Note => ({
 });
 
 describe("NoteList - favorites and sort features", () => {
-  it("renders a star button for each note", () => {
+  it("renders a star button for each note when rowActions is on", () => {
     const notes = [makeNote({ id: "n1" }), makeNote({ id: "n2", title: "Other" })];
     render(
       <NoteList
@@ -26,10 +26,11 @@ describe("NoteList - favorites and sort features", () => {
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onToggleFavorite={vi.fn()}
+        rowActions
       />
     );
 
-    const stars = screen.getAllByRole("button", { name: /favorito/i });
+    const stars = screen.getAllByRole("button", { name: "Marcar como favorita" });
     expect(stars).toHaveLength(2);
   });
 
@@ -43,16 +44,18 @@ describe("NoteList - favorites and sort features", () => {
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onToggleFavorite={onToggleFavorite}
+        rowActions
       />
     );
 
-    const stars = screen.getAllByRole("button", { name: /favorito/i });
-    fireEvent.click(stars[0]);
+    const stars = screen.getAllByRole("button", { name: /favorita/i });
+    fireEvent.click(stars[1]);
 
-    expect(onToggleFavorite).toHaveBeenCalledWith("n1");
+    expect(onToggleFavorite).toHaveBeenCalledTimes(1);
+    expect(onToggleFavorite).toHaveBeenCalledWith("n2");
   });
 
-  it("shows filled star for favorite notes", () => {
+  it("marks favorite notes as pressed with the 'Quitar de favoritas' label", () => {
     const notes = [makeNote({ id: "n1", isFavorite: true })];
     render(
       <NoteList
@@ -61,17 +64,19 @@ describe("NoteList - favorites and sort features", () => {
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
         onToggleFavorite={vi.fn()}
+        rowActions
       />
     );
 
-    const star = screen.getByRole("button", { name: /favorito/i });
+    const star = screen.getByRole("button", { name: "Quitar de favoritas" });
     expect(star).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("renders sort dropdown with creation/modification/alphabetical options", () => {
+  it("renders the sort select with Recientes / Creación / Alfabético in the header", () => {
     render(
       <NoteList
         notes={[]}
+        title="Todas las notas"
         activeNoteId={null}
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
@@ -80,15 +85,21 @@ describe("NoteList - favorites and sort features", () => {
       />
     );
 
-    const select = screen.getByRole("combobox", { name: /ordenar por/i });
-    expect(select).toBeInTheDocument();
+    const select = screen.getByRole("combobox", { name: "Ordenar por" });
+    expect(select).toHaveValue("creation");
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Recientes",
+      "Creación",
+      "Alfabético",
+    ]);
   });
 
-  it("calls onSortChange when sort dropdown changes", async () => {
+  it("calls onSortChange with the chosen sort when the select changes", () => {
     const onSortChange = vi.fn();
     render(
       <NoteList
         notes={[]}
+        title="Todas las notas"
         activeNoteId={null}
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
@@ -97,44 +108,30 @@ describe("NoteList - favorites and sort features", () => {
       />
     );
 
-    // Open the custom select
-    fireEvent.click(screen.getByRole("combobox", { name: /ordenar por/i }));
-    // Click the "Alfabético" option
-    fireEvent.click(screen.getByRole("option", { name: /alfabético/i }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Ordenar por" }), {
+      target: { value: "alphabetical" },
+    });
+    expect(onSortChange).toHaveBeenLastCalledWith("alphabetical");
 
-    expect(onSortChange).toHaveBeenCalledWith("alphabetical");
+    fireEvent.change(screen.getByRole("combobox", { name: "Ordenar por" }), {
+      target: { value: "modification" },
+    });
+    expect(onSortChange).toHaveBeenLastCalledWith("modification");
   });
 
-  it("renders favorite filter toggle button", () => {
+  it("no longer renders a favorites filter toggle in the list (it lives in the sidebar)", () => {
     render(
       <NoteList
         notes={[]}
+        title="Todas las notas"
         activeNoteId={null}
         onNoteSelect={vi.fn()}
         onCreateNote={vi.fn()}
-        isFavoriteOnly={false}
-        onFavoriteFilterToggle={vi.fn()}
+        sortBy="creation"
+        onSortChange={vi.fn()}
       />
     );
 
-    expect(screen.getByRole("button", { name: /solo favoritos/i })).toBeInTheDocument();
-  });
-
-  it("calls onFavoriteFilterToggle when favorite filter button clicked", () => {
-    const onFavoriteFilterToggle = vi.fn();
-    render(
-      <NoteList
-        notes={[]}
-        activeNoteId={null}
-        onNoteSelect={vi.fn()}
-        onCreateNote={vi.fn()}
-        isFavoriteOnly={false}
-        onFavoriteFilterToggle={onFavoriteFilterToggle}
-      />
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: /solo favoritos/i }));
-
-    expect(onFavoriteFilterToggle).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /solo favoritos/i })).not.toBeInTheDocument();
   });
 });

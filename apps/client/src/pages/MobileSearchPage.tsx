@@ -30,7 +30,7 @@ const SEARCH_PAGE_SIZE = 10;
  *   - Tapping a note navigates to `/notes/:id`.
  */
 export function MobileSearchPage() {
-  const { notes, tabs } = useNoteStore();
+  const { notes, tabs, toggleFavorite, moveNoteToTab } = useNoteStore();
   const navigate = useNavigate();
   const query = useMobileSearchStore((s) => s.query);
   const [visibleCount, setVisibleCount] = useState(SEARCH_PAGE_SIZE);
@@ -60,7 +60,7 @@ export function MobileSearchPage() {
         <div className="flex flex-1 flex-col items-center justify-center px-4 text-center text-text-secondary">
           <p className="text-sm">Sin resultados para &quot;{query}&quot;.</p>
           <p className="mt-1 text-xs">
-            Probá con otra palabra o creá una nota nueva desde la pestaña Nueva.
+            Probá con otra palabra o creá una nota nueva con el botón +.
           </p>
         </div>
       ) : (
@@ -74,7 +74,9 @@ export function MobileSearchPage() {
             // mobile. This handler exists so NoteList's "Crear una nota
             // nueva" empty-state link still works without throwing.
           }}
-          showDeleteButton
+          variant="cards"
+          onToggleFavorite={(id) => { void toggleFavorite(id).catch(() => undefined); }}
+          onMoveToTab={(id, tabId) => { moveNoteToTab(id, tabId).catch(() => undefined); }}
           infiniteScroll
           hasMore={hasMore}
           isLoadingMore={false}

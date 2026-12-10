@@ -14,6 +14,8 @@ interface DeleteConfirmDialogProps {
   noteId: string;
   /** The title rendered in the dialog body and warning copy. */
   noteTitle: string;
+  /** Called once the note was deleted (before the dialog closes). */
+  onDeleted?: () => void;
 }
 
 /**
@@ -37,6 +39,7 @@ export function DeleteConfirmDialog({
   onClose,
   noteId,
   noteTitle,
+  onDeleted,
 }: DeleteConfirmDialogProps) {
   const getShareWarning = useNoteStore((s) => s.getShareWarning);
   const deleteNote = useNoteStore((s) => s.deleteNote);
@@ -77,6 +80,7 @@ export function DeleteConfirmDialog({
     setIsDeleting(true);
     try {
       await deleteNote(noteId);
+      onDeleted?.();
       onClose();
     } catch {
       // Surface as a transient inline alert — the store-level error banner

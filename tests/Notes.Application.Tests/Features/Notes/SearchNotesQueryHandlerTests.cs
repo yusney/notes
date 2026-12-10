@@ -40,6 +40,32 @@ public class SearchNotesQueryHandlerTests
     }
 
     [Fact]
+    public async Task Handle_Items_CarryAPlainTextExcerptOfTheBody()
+    {
+        var userId = Guid.NewGuid();
+        var tabId = Guid.NewGuid();
+        var longBody = "<p>" + new string('a', 300) + "</p>";
+        var notes = new List<Note>
+        {
+            new(Guid.NewGuid(), userId, tabId, "One", "<h1>Tom &amp; Jerry</h1><p>A&nbsp;&lt;b&gt; tag</p>", "en", DateTime.UtcNow),
+            new(Guid.NewGuid(), userId, tabId, "Empty", "<p></p>", "en", DateTime.UtcNow),
+            new(Guid.NewGuid(), userId, tabId, "Long", longBody, "en", DateTime.UtcNow),
+        };
+        _noteRepo.SearchAsync(userId, "", 0, 20, null, null,
+            Arg.Any<SortBy>(), Arg.Any<SortOrder>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(notes);
+        _noteRepo.CountSearchAsync(userId, "", null, null,
+            Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(3);
+
+        var result = await CreateHandler().Handle(
+            new SearchNotesQuery(userId, "", 1, 20), CancellationToken.None);
+
+        var items = result.Value!.Items;
+        Assert.Equal("Tom & Jerry A <b> tag", items[0].Excerpt);
+        Assert.Equal("", items[1].Excerpt);
+        Assert.Equal(new string('a', 200), items[2].Excerpt);
+    }
+
+    [Fact]
     public async Task Handle_NoMatchingNotes_ReturnsEmptyPage()
     {
         var userId = Guid.NewGuid();

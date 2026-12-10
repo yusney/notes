@@ -14,54 +14,59 @@ function renderBottomNav(initialPath = "/") {
 }
 
 describe("BottomNav (PR1 — shell-redesign-v1)", () => {
-  it("exports the four-item nav config with the locked routes", () => {
-    expect(BOTTOM_NAV_ITEMS).toHaveLength(4);
+  it("exports the five-item nav config with the locked routes", () => {
+    expect(BOTTOM_NAV_ITEMS).toHaveLength(5);
     const paths = BOTTOM_NAV_ITEMS.map((i) => i.path);
-    expect(paths).toEqual(["/", "/search", "/new", "/profile"]);
+    expect(paths).toEqual(["/", "/search", "/new", "/favorites", "/profile"]);
   });
 
-  it("renders the four navigation items by label", () => {
+  it("renders the five navigation items by accessible name", () => {
     renderBottomNav();
-    expect(screen.getByRole("link", { name: /notas/i })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /buscar/i })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /nueva/i })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /perfil/i })).toBeInTheDocument();
+    expect(screen.getAllByRole("link")).toHaveLength(5);
+    expect(screen.getByRole("link", { name: "Notas" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Buscar" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Nueva nota" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Favoritas" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Perfil" })).toBeInTheDocument();
   });
 
-  it("renders them in the locked order Notas → Buscar → Nueva → Perfil", () => {
+  it("renders them in the locked order Notas, Buscar, Nueva nota, Favoritas, Perfil", () => {
     renderBottomNav();
     const links = screen.getAllByRole("link");
-    expect(links[0]).toHaveAccessibleName(/notas/i);
-    expect(links[1]).toHaveAccessibleName(/buscar/i);
-    expect(links[2]).toHaveAccessibleName(/nueva/i);
-    expect(links[3]).toHaveAccessibleName(/perfil/i);
+    expect(links[0]).toHaveAccessibleName("Notas");
+    expect(links[1]).toHaveAccessibleName("Buscar");
+    expect(links[2]).toHaveAccessibleName("Nueva nota");
+    expect(links[3]).toHaveAccessibleName("Favoritas");
+    expect(links[4]).toHaveAccessibleName("Perfil");
   });
 
-  it("links to the four route paths declared in BOTTOM_NAV_ITEMS", () => {
+  it("links to the route paths declared in BOTTOM_NAV_ITEMS", () => {
     renderBottomNav();
-    expect(screen.getByRole("link", { name: /notas/i })).toHaveAttribute("href", "/");
-    expect(screen.getByRole("link", { name: /buscar/i })).toHaveAttribute("href", "/search");
-    expect(screen.getByRole("link", { name: /nueva/i })).toHaveAttribute("href", "/new");
-    expect(screen.getByRole("link", { name: /perfil/i })).toHaveAttribute("href", "/profile");
+    expect(screen.getByRole("link", { name: "Notas" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Buscar" })).toHaveAttribute("href", "/search");
+    expect(screen.getByRole("link", { name: "Nueva nota" })).toHaveAttribute("href", "/new");
+    expect(screen.getByRole("link", { name: "Favoritas" })).toHaveAttribute("href", "/favorites");
+    expect(screen.getByRole("link", { name: "Perfil" })).toHaveAttribute("href", "/profile");
   });
 
-  it("Nueva item shows a FLAT solid '+' glyph (decision #2207) — no filled background", () => {
+  it("the create item is icon-only: it has no visible text, only an aria-label", () => {
     renderBottomNav();
-    const nuevaLink = screen.getByRole("link", { name: /nueva/i });
-    // The icon container is wrapped in a span[data-testid=...] so the
-    // test can interrogate the glyph without coupling to the surrounding
-    // text node.
-    const icon = nuevaLink.querySelector("[data-testid='bottom-nav-icon-nueva']");
-    expect(icon).not.toBeNull();
-    expect(icon!.textContent).toBe("+");
-    // The wrapping link does NOT use a filled-accent background.
-    expect(nuevaLink.className).not.toMatch(/\bbg-accent\b/);
+    const nueva = screen.getByRole("link", { name: "Nueva nota" });
+    expect(nueva).toHaveAttribute("aria-label", "Nueva nota");
+    expect(nueva.textContent).toBe("");
+    expect(nueva.querySelector("svg")).not.toBeNull();
+  });
+
+  it("marks Favoritas active on /favorites", () => {
+    renderBottomNav("/favorites");
+    expect(screen.getByRole("link", { name: "Favoritas" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Notas" })).not.toHaveAttribute("aria-current", "page");
   });
 
   it("marks the active route item with aria-current='page'", () => {
     renderBottomNav("/search");
-    expect(screen.getByRole("link", { name: /buscar/i })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: /notas/i })).not.toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Buscar" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Notas" })).not.toHaveAttribute("aria-current", "page");
   });
 
   it("does NOT mark any item active on a non-matching route (e.g., /notes/:id)", () => {
@@ -101,16 +106,8 @@ describe("BottomNav (PR1 — shell-redesign-v1)", () => {
         <PathProbe />
       </MemoryRouter>,
     );
-    await user.click(screen.getByRole("link", { name: /nueva/i }));
+    await user.click(screen.getByRole("link", { name: "Nueva nota" }));
     expect(lastPath).toBe("/new");
     cleanup();
-  });
-
-  it("renders stably at 360px viewport (visual regression snapshot)", () => {
-    // The 360 width is the smallest target width for shell-redesign-v1
-    // per T3.6 (mobile screenshots). The snapshot freezes the markup
-    // contract; layout-level pixel diff happens at PR3 with screenshots.
-    const { container } = renderBottomNav("/");
-    expect(container.firstChild).toMatchSnapshot();
   });
 });

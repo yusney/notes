@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import { useConnectivityStore } from "../stores/useConnectivityStore";
 import { useAuthStore } from "../stores/useAuthStore";
 import { useNoteStore } from "../stores/useNoteStore";
@@ -29,6 +30,20 @@ function refreshAfterReconnect() {
 }
 
 /**
+ * Screens that draw their own inline "Sin conexión" strip (`OfflineStrip`):
+ * the notes shell on phones and the sidebar on wide screens.
+ */
+function hasInlineStrip(pathname: string): boolean {
+  return (
+    pathname === "/" ||
+    pathname === "/favorites" ||
+    pathname === "/search" ||
+    pathname === "/new" ||
+    pathname.startsWith("/notes/")
+  );
+}
+
+/**
  * While signed in and the API cannot be reached: a notice that the app shows
  * what is saved on this device, retries on its own, and reloads when the
  * connection comes back.
@@ -37,6 +52,7 @@ export function ConnectivityNotice() {
   const isOffline = useConnectivityStore((s) => s.isOffline);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const wasOffline = useRef(isOffline);
+  const { pathname } = useLocation();
 
   useReconnect(probe);
 
@@ -45,7 +61,7 @@ export function ConnectivityNotice() {
     wasOffline.current = isOffline;
   }, [isOffline]);
 
-  if (!isOffline || !isAuthenticated) return null;
+  if (!isOffline || !isAuthenticated || hasInlineStrip(pathname)) return null;
   return (
     <output
       aria-live="polite"
