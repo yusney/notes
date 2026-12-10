@@ -60,6 +60,43 @@ public class McpEndpointTests : IClassFixture<NotesApiFactory>
     }
 
     [Fact]
+    public async Task CreatesANote_FromMarkdown_WithTablesAndCodeBlocks()
+    {
+        var (session, _) = await TrashApiTests.ClientWithTabAsync(_factory);
+        await using var mcp = await ConnectAsync(await CreateTokenAsync(session, canWrite: true));
+
+        var created = await mcp.CallToolAsync("create_note", new Dictionary<string, object?>
+        {
+            ["title"] = "Markdown",
+            ["content"] = string.Join("\n",
+                "## Products",
+                "",
+                "| Id | Name |",
+                "|----|------|",
+                "| 1 | **Keyboard** |",
+                "",
+                "```csharp",
+                "if (a < b)",
+                "    Console.WriteLine(\"<x>\");",
+                "```",
+                "",
+                "line one",
+                "line two"),
+        });
+
+        created.IsError.Should().NotBe(true, TextOf(created));
+        var noteId = JsonDocument.Parse(TextOf(created)).RootElement.GetProperty("id").GetString()!;
+
+        var inApp = await session.GetFromJsonAsync<JsonElement>($"/api/notes/{noteId}");
+        inApp.GetProperty("content").GetString().Should().Be(
+            "<h2>Products</h2>" +
+            "<table><thead><tr><th>Id</th><th>Name</th></tr></thead>" +
+            "<tbody><tr><td>1</td><td><strong>Keyboard</strong></td></tr></tbody></table>" +
+            "<pre><code class=\"language-csharp\">if (a &lt; b)\n    Console.WriteLine(&quot;&lt;x&gt;&quot;);</code></pre>" +
+            "<p>line one<br />line two</p>");
+    }
+
+    [Fact]
     public async Task CreatesANote_InTheSpaceNamed()
     {
         var (session, _) = await TrashApiTests.ClientWithTabAsync(_factory);

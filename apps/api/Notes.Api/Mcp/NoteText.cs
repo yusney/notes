@@ -1,22 +1,37 @@
 using System.Net;
+using Markdig;
 using System.Text.RegularExpressions;
 
 namespace Notes.Api.Mcp;
 
-/// <summary>Converts between the notes' HTML content and the plain text MCP clients send and read.</summary>
+/// <summary>Converts between the notes' HTML content and the Markdown MCP clients send and the plain text they read.</summary>
 public static partial class NoteText
 {
-    /// <summary>Plain text to HTML: each non-empty line becomes an escaped paragraph.</summary>
-    public static string ToHtml(string text)
-        => string.Concat(
-            text.Replace("\r\n", "\n").Split('\n')
-                .Select(line => line.Trim())
-                .Where(line => line.Length > 0)
-                .Select(line => $"<p>{Escape(line)}</p>"));
+    /// <summary>
+    /// CommonMark plus pipe tables. Raw HTML in the input is escaped, never rendered,
+    /// and a single line break stays a line break, as it did for plain text.
+    /// </summary>
+    private static readonly MarkdownPipeline Markdown = new MarkdownPipelineBuilder()
+        .UsePipeTables()
+        .UseSoftlineBreakAsHardlineBreak()
+        .DisableHtml()
+        .Build();
 
-    /// <summary>Escapes only the HTML-significant characters, keeping accents readable.</summary>
-    private static string Escape(string text)
-        => text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+    /// <summary>Markdown to the HTML the editor stores: headings, lists, tables, code blocks and inline styles.</summary>
+    public static string ToHtml(string markdown)
+    {
+        var html = Markdig.Markdown.ToHtml(markdown.Replace("\r\n", "\n"), Markdown);
+        // Text inside the HTML has '<' and '>' escaped, so a newline after a tag sits between two tags or follows a <br />.
+        html = NewlineBetweenTags().Replace(html, "");
+        html = TrailingCodeNewline().Replace(html, "</code></pre>");
+        return html.Trim();
+    }
+
+    [GeneratedRegex(@"(?<=>)\n+(?=<)|(?<=<br />)\n")]
+    private static partial Regex NewlineBetweenTags();
+
+    [GeneratedRegex(@"\n</code></pre>")]
+    private static partial Regex TrailingCodeNewline();
 
     /// <summary>HTML to plain text: block ends become line breaks, list items get "- ", tags are dropped.</summary>
     public static string ToText(string html)

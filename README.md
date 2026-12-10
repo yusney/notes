@@ -251,7 +251,7 @@ To redeploy by hand, use **Deploy** in the Dokploy panel. Set production secrets
   | `search_notes` | read | Search by words in title or content (accent-insensitive, Spanish and English) |
   | `get_note` | read | Read one note; content as plain text |
   | `list_spaces` | read | List spaces with their note counts |
-  | `create_note` | read-write | Create a note from plain text (each line a paragraph), optionally in a named space |
+  | `create_note` | read-write | Create a note from Markdown (headings, lists, pipe tables, fenced code blocks; raw HTML is shown as text), optionally in a named space |
 
 - **Connect Claude Code:**
 

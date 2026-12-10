@@ -74,11 +74,11 @@ public sealed class NotesMcpTools
         => (await TabsAsync(UserIdOf(user), ct)).Select(t => new SpaceResult(t.Id, t.Name, t.NoteCount)).ToList();
 
     [McpServerTool(Name = "create_note", Destructive = false, Idempotent = false)]
-    [Description("Creates a note. The content is plain text: each line becomes a paragraph. Needs a read-write access token.")]
+    [Description("Creates a note. The content is Markdown: headings, lists, pipe tables, fenced code blocks (```csharp) and bold/italic/links. Raw HTML is shown as text. Needs a read-write access token.")]
     public async Task<CreatedNoteResult> CreateNote(
         ClaimsPrincipal user,
         [Description("Note title, up to 200 characters.")] string title,
-        [Description("Note content as plain text.")] string content,
+        [Description("Note content as Markdown.")] string content,
         [Description("Name of the space to put it in (case-insensitive). Defaults to the first space.")] string? space = null,
         CancellationToken ct = default)
     {
