@@ -42,6 +42,33 @@ import { CodeBlockCopyButton } from "./CodeBlockCopyButton";
 export const lowlight = createLazyLowlight();
 
 /**
+ * Stored note HTML (the editor's own `getHTML()`) always starts with a block tag.
+ * Anything else is Markdown, which some older notes still hold.
+ */
+const STORED_HTML = /^\s*<(p|h[1-6]|ul|ol|pre|blockquote|table|hr|div|img)[\s>/]/i;
+
+/**
+ * tiptap-markdown runs every string it loads through markdown-it, stored HTML included.
+ * markdown-it ends an HTML block at a blank line, so a code block with a blank line that
+ * followed another block came back split in two. Stored HTML now skips markdown-it and is
+ * parsed as HTML; Markdown content and pasted text still go through it.
+ */
+const StoredHtmlAwareMarkdown = Markdown.extend({
+  onBeforeCreate(event) {
+    const initial = this.editor.options.content;
+    this.parent?.(event);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const parser = (this.editor.storage as any).markdown.parser;
+    const parse = parser.parse.bind(parser);
+    parser.parse = (content: unknown, options?: { inline?: boolean }) =>
+      typeof content === "string" && !options?.inline && STORED_HTML.test(content)
+        ? content
+        : parse(content, options);
+    this.editor.options.content = parser.parse(initial);
+  },
+});
+
+/**
  * Viewer's code-block extension: wraps the lowlight-backed code block
  * with a "Copiar" button. Editor uses the plain CodeBlockLowlight
  * (no copy button) plus its own Tab-keyboard extension.
@@ -90,7 +117,7 @@ export const editorExtensions = [
   TableRow,
   TableCell,
   TableHeader,
-  Markdown.configure({ transformPastedText: true, transformCopiedText: false }),
+  StoredHtmlAwareMarkdown.configure({ transformPastedText: true, transformCopiedText: false }),
 ];
 
 /**
@@ -108,7 +135,7 @@ export const viewerExtensions = [
   // render as <code>. transformPastedText/transformCopiedText are
   // off because the viewer is read-only — there's no paste/copy flow
   // to convert.
-  Markdown.configure({ transformPastedText: false, transformCopiedText: false }),
+  StoredHtmlAwareMarkdown.configure({ transformPastedText: false, transformCopiedText: false }),
   Link.configure({
     openOnClick: true,
     HTMLAttributes: { target: "_blank", rel: "noopener noreferrer" },
