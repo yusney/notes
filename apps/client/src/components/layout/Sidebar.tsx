@@ -52,9 +52,7 @@ export function Sidebar({
   userName,
   onLogout,
 }: SidebarProps) {
-  const isOffline = useConnectivityStore((s) => s.isOffline);
   const totalCount = tabs.reduce((sum, t) => sum + (t.noteCount ?? 0), 0);
-  const allActive = activeTabId === null && !favoritesActive;
 
   return (
     <aside className="flex h-full w-full flex-col gap-4 bg-surface-elevated px-3.5 py-5 text-text-primary">
@@ -78,73 +76,135 @@ export function Sidebar({
 
       {search}
 
-      {(onSelectAll || onSelectFavorites) && (
-        <nav aria-label="Vistas" className="flex flex-col gap-0.5">
-          {onSelectAll && (
-            <button
-              type="button"
-              onClick={onSelectAll}
-              aria-current={allActive ? "true" : undefined}
-              className={`${NAV_ITEM} ${allActive ? NAV_ACTIVE : NAV_IDLE}`}
-            >
-              <NotesIcon size={18} />
-              <span className="flex-1">Todas las notas</span>
-              <span className="text-xs font-normal text-text-secondary">{totalCount}</span>
-            </button>
-          )}
-          {onSelectFavorites && (
-            <button
-              type="button"
-              onClick={onSelectFavorites}
-              aria-current={favoritesActive ? "true" : undefined}
-              className={`${NAV_ITEM} ${favoritesActive ? NAV_ACTIVE : NAV_IDLE}`}
-            >
-              <StarIcon size={18} filled={favoritesActive} />
-              <span className="flex-1">Favoritas</span>
-            </button>
-          )}
-        </nav>
-      )}
+      <ViewsNav
+        totalCount={totalCount}
+        allActive={activeTabId === null && !favoritesActive}
+        favoritesActive={favoritesActive}
+        onSelectAll={onSelectAll}
+        onSelectFavorites={onSelectFavorites}
+      />
 
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center px-2.5 pb-1.5">
-          <span className="flex-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-text-secondary">Espacios</span>
-          <button
-            type="button"
-            onClick={onCreateTab}
-            aria-label="Nuevo espacio"
-            className="grid size-7 place-items-center rounded-md text-text-secondary transition-colors hover:bg-surface hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <PlusIcon size={16} strokeWidth={2} />
-          </button>
-        </div>
-        <nav aria-label="Espacios" className="min-h-0 flex-1 overflow-y-auto">
-          {tabs.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-border p-3 text-sm text-text-secondary">
-              No hay espacios todavía. Creá uno para agrupar tus notas.
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-0.5">
-              {tabs.map((tab) => (
-                <DroppableTab
-                  key={tab.id}
-                  tab={tab}
-                  isActive={activeTabId === tab.id && !favoritesActive}
-                  onTabSelect={onTabSelect}
-                  onDeleteTab={onDeleteTab}
-                  onRenameTab={onRenameTab}
-                />
-              ))}
-            </ul>
-          )}
-        </nav>
-      </div>
+      <SpacesSection
+        tabs={tabs}
+        activeTabId={favoritesActive ? null : activeTabId}
+        onTabSelect={onTabSelect}
+        onCreateTab={onCreateTab}
+        onDeleteTab={onDeleteTab}
+        onRenameTab={onRenameTab}
+      />
 
       <Link to="/trash" className={`${NAV_ITEM} ${NAV_IDLE}`}>
         <TrashIcon size={18} />
         Papelera
       </Link>
 
+      <AccountRow userName={userName} onLogout={onLogout} />
+    </aside>
+  );
+}
+
+/** "Todas las notas" and "Favoritas". */
+function ViewsNav({
+  totalCount,
+  allActive,
+  favoritesActive,
+  onSelectAll,
+  onSelectFavorites,
+}: {
+  totalCount: number;
+  allActive: boolean;
+  favoritesActive: boolean;
+  onSelectAll?: () => void;
+  onSelectFavorites?: () => void;
+}) {
+  if (!onSelectAll && !onSelectFavorites) return null;
+  return (
+    <nav aria-label="Vistas" className="flex flex-col gap-0.5">
+      {onSelectAll && (
+        <button
+          type="button"
+          onClick={onSelectAll}
+          aria-current={allActive ? "true" : undefined}
+          className={`${NAV_ITEM} ${allActive ? NAV_ACTIVE : NAV_IDLE}`}
+        >
+          <NotesIcon size={18} />
+          <span className="flex-1">Todas las notas</span>
+          <span className="text-xs font-normal text-text-secondary">{totalCount}</span>
+        </button>
+      )}
+      {onSelectFavorites && (
+        <button
+          type="button"
+          onClick={onSelectFavorites}
+          aria-current={favoritesActive ? "true" : undefined}
+          className={`${NAV_ITEM} ${favoritesActive ? NAV_ACTIVE : NAV_IDLE}`}
+        >
+          <StarIcon size={18} filled={favoritesActive} />
+          <span className="flex-1">Favoritas</span>
+        </button>
+      )}
+    </nav>
+  );
+}
+
+/** The spaces with their counts, and the button to add one. */
+function SpacesSection({
+  tabs,
+  activeTabId,
+  onTabSelect,
+  onCreateTab,
+  onDeleteTab,
+  onRenameTab,
+}: {
+  tabs: Tab[];
+  activeTabId: string | null;
+  onTabSelect: (tabId: string) => void;
+  onCreateTab: () => void;
+  onDeleteTab?: (tab: Tab) => void;
+  onRenameTab?: (tab: Tab) => void;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center px-2.5 pb-1.5">
+        <span className="flex-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-text-secondary">Espacios</span>
+        <button
+          type="button"
+          onClick={onCreateTab}
+          aria-label="Nuevo espacio"
+          className="grid size-7 place-items-center rounded-md text-text-secondary transition-colors hover:bg-surface hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <PlusIcon size={16} strokeWidth={2} />
+        </button>
+      </div>
+      <nav aria-label="Espacios" className="min-h-0 flex-1 overflow-y-auto">
+        {tabs.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-border p-3 text-sm text-text-secondary">
+            No hay espacios todavía. Creá uno para agrupar tus notas.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-0.5">
+            {tabs.map((tab) => (
+              <DroppableTab
+                key={tab.id}
+                tab={tab}
+                isActive={activeTabId === tab.id}
+                onTabSelect={onTabSelect}
+                onDeleteTab={onDeleteTab}
+                onRenameTab={onRenameTab}
+              />
+            ))}
+          </ul>
+        )}
+      </nav>
+    </div>
+  );
+}
+
+/** Account row: profile with the sync state, settings, and sign-out. */
+function AccountRow({ userName, onLogout }: { userName?: string; onLogout?: () => void }) {
+  const isOffline = useConnectivityStore((s) => s.isOffline);
+  return (
+    <>
       <div className="flex items-center gap-2 border-t border-border px-1 pt-3">
         <Link
           to="/profile"
@@ -179,7 +239,7 @@ export function Sidebar({
           Cerrar sesión
         </button>
       )}
-    </aside>
+    </>
   );
 }
 

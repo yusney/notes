@@ -61,13 +61,10 @@ export function NoteActionSheet({
         e.preventDefault();
         onClose();
       }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
       aria-labelledby="note-action-sheet-title"
-      className="fixed inset-x-0 bottom-0 top-auto z-50 m-0 w-full max-w-full rounded-t-2xl border-0 bg-surface-elevated p-0 text-text-primary shadow-2xl backdrop:bg-black/50 md:inset-0 md:m-auto md:max-w-sm md:rounded-2xl"
+      className="fixed inset-0 z-50 m-0 h-full max-h-none w-full max-w-none border-0 bg-transparent p-0 text-text-primary backdrop:bg-transparent"
     >
-      <div className="flex flex-col px-4 pb-[calc(1rem+var(--safe-bottom,0px))] pt-2.5">
+      <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col rounded-t-2xl bg-surface-elevated px-4 pb-[calc(1rem+var(--safe-bottom,0px))] pt-2.5 shadow-2xl md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-full md:max-w-sm md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl">
         <div aria-hidden="true" className="mx-auto mb-3 h-1 w-9 rounded-full bg-border md:hidden" />
         <div className="border-b border-border px-1 pb-3">
           <h2 id="note-action-sheet-title" className="truncate text-[17px] font-bold tracking-tight">
@@ -159,6 +156,17 @@ export function NoteActionSheet({
           Cancelar
         </button>
       </div>
+      {/* Tapping outside the sheet closes it. After the sheet in the DOM so
+          opening the dialog focuses the sheet, not this; Escape and Cancelar
+          cover the keyboard. */}
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Cerrar"
+        data-testid="note-action-sheet-backdrop"
+        onClick={onClose}
+        className="absolute inset-0 cursor-default bg-black/50"
+      />
     </dialog>
   );
 }

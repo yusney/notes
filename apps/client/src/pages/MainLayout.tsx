@@ -34,6 +34,21 @@ const NoteViewer = lazy(() =>
   import("../components/editor/NoteViewer").then((m) => ({ default: m.NoteViewer }))
 );
 
+// List header and empty text for the desktop list: the favourites view has its own.
+function listHeading(favoritesOnly: boolean, spaceName: string | null | undefined): string {
+  if (favoritesOnly) return "Favoritas";
+  return spaceName ?? "Todas las notas";
+}
+
+function listEmptyMessage(favoritesOnly: boolean): string | undefined {
+  if (!favoritesOnly) return undefined;
+  return "Todavía no marcaste notas como favoritas. Usá la estrella de una nota para marcarla.";
+}
+
+function tabNameOf(tabs: Tab[], tabId: string): string | undefined {
+  return tabs.find((t) => t.id === tabId)?.name;
+}
+
 export function MainLayout() {
   const { user, logout } = useAuthStore();
   const {
@@ -334,7 +349,7 @@ export function MainLayout() {
             tabs={tabs}
             activeTabId={activeTabId}
             onTabSelect={(id) => {
-              if (isFavoriteOnly) setFavoriteFilter(false);
+              setFavoriteFilter(false);
               setActiveTab(id);
               fetchNotes(id);
             }}
@@ -395,9 +410,9 @@ export function MainLayout() {
             <NoteList
               notes={visibleNotes}
               tabs={tabs}
-              title={isFavoriteOnly ? "Favoritas" : (activeTabName ?? "Todas las notas")}
+              title={listHeading(isFavoriteOnly, activeTabName)}
               count={totalCount}
-              emptyMessage={isFavoriteOnly ? "Todavía no marcaste notas como favoritas. Usá la estrella de una nota para marcarla." : undefined}
+              emptyMessage={listEmptyMessage(isFavoriteOnly)}
               showSpace={activeTabId === null}
               rowActions
               activeNoteId={activeNoteId}
@@ -447,7 +462,7 @@ export function MainLayout() {
                   <NoteViewer
                     note={activeNote}
                     onEdit={() => setIsEditing(true)}
-                    spaceName={tabs.find((t) => t.id === activeNote.tabId)?.name}
+                    spaceName={tabNameOf(tabs, activeNote.tabId)}
                     onToggleFavorite={() => { void toggleFavorite(activeNote.id).catch(() => undefined); }}
                   />
                 </div>

@@ -144,4 +144,10 @@ describe("NoteActionSheet", () => {
     expect(onClose).toHaveBeenCalledOnce();
     expect(onDelete).not.toHaveBeenCalled();
   });
+  it("tapping outside the sheet closes it", async () => {
+    const onClose = vi.fn();
+    render(<NoteActionSheet open noteTitle="n" onClose={onClose} />);
+    screen.getByTestId("note-action-sheet-backdrop").click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
