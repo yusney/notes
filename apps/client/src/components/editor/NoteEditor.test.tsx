@@ -10,11 +10,10 @@ vi.mock("./CodeFormatter", () => ({
 }));
 
 // Mock new markdown-paste extensions so they are identifiable in useEditor call
-vi.mock("tiptap-markdown", () => ({
-  Markdown: {
-    configure: vi.fn((opts: unknown) => ({ _ext: "Markdown", _opts: opts })),
-  },
-}));
+vi.mock("tiptap-markdown", () => {
+  const configure = vi.fn((opts: unknown) => ({ _ext: "Markdown", _opts: opts }));
+  return { Markdown: { configure, extend: vi.fn(() => ({ configure })) } };
+});
 vi.mock("@tiptap/extension-link", () => ({
   Link: {
     configure: vi.fn((opts: unknown) => ({ _ext: "Link", _opts: opts })),
