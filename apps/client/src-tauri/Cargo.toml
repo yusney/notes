@@ -1,6 +1,6 @@
 [package]
 name = "client"
-version = "0.7.0"
+version = "0.8.0"
 description = "Notes - Gestor de Conocimiento Personal"
 authors = ["Yusney Martínez Duque"]
 homepage = "https://donduque.dev/"
