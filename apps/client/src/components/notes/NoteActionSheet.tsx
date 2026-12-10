@@ -134,7 +134,9 @@ export function NoteActionSheet({
 
           {onDelete && (
             <>
-              <div aria-hidden="true" className="my-1.5 h-px bg-border" />
+              {(onToggleFavorite || onShare || moveTargets.length > 1) && (
+                <div aria-hidden="true" className="my-1.5 h-px bg-border" />
+              )}
               <button
                 type="button"
                 data-testid="note-action-sheet-option-delete"

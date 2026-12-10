@@ -200,7 +200,7 @@ export function NoteList({
             )}
             {!hasMore && (
               <li className="px-2 pb-2 text-center text-[11px] text-text-secondary">
-                — {notes.length} notas —
+                — {notes.length} {notes.length === 1 ? "nota" : "notas"} —
               </li>
             )}
           </>
@@ -276,7 +276,9 @@ interface NoteRowProps {
 }
 
 const ROW_ACTION =
-  "grid size-8 place-items-center rounded-md bg-surface-elevated text-text-secondary shadow-sm transition-colors hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+  "grid size-8 place-items-center rounded-md bg-surface-elevated shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+const ROW_ACTION_IDLE = "text-text-secondary hover:text-text-primary";
+const HOVER_ONLY = "opacity-0 focus-visible:opacity-100 group-hover:opacity-100";
 
 function NoteRow({
   note,
@@ -392,7 +394,7 @@ function NoteRow({
           )}
         </span>
         {preview ? (
-          <span className={`mt-1 line-clamp-2 block leading-snug text-text-secondary ${isCards ? "text-sm" : "text-[13px]"}`}>
+          <span className={`mt-1 line-clamp-2 leading-snug text-text-secondary ${isCards ? "text-sm" : "text-[13px]"}`}>
             {preview}
           </span>
         ) : (
@@ -419,7 +421,7 @@ function NoteRow({
               onClick={() => onToggleFavorite(note.id)}
               aria-label={note.isFavorite ? "Quitar de favoritas" : "Marcar como favorita"}
               aria-pressed={note.isFavorite ?? false}
-              className={`${ROW_ACTION} ${note.isFavorite ? "text-accent hover:text-accent" : "opacity-0 focus-visible:opacity-100 group-hover:opacity-100"}`}
+              className={`${ROW_ACTION} ${note.isFavorite ? "text-accent" : `${ROW_ACTION_IDLE} ${HOVER_ONLY}`}`}
             >
               <StarIcon size={16} filled={note.isFavorite ?? false} />
             </button>
@@ -431,7 +433,7 @@ function NoteRow({
               aria-label="Mover a otro espacio"
               aria-haspopup="dialog"
               onClick={() => setIsMoveMenuOpen(true)}
-              className={`${ROW_ACTION} opacity-0 focus-visible:opacity-100 group-hover:opacity-100`}
+              className={`${ROW_ACTION} ${ROW_ACTION_IDLE} ${HOVER_ONLY}`}
             >
               <MoveIcon size={16} />
             </button>
@@ -442,7 +444,7 @@ function NoteRow({
               data-testid={`note-delete-${note.id}`}
               onClick={() => onDeleteNote(note.id)}
               aria-label="Eliminar nota"
-              className={`${ROW_ACTION} text-danger opacity-0 hover:text-danger focus-visible:opacity-100 group-hover:opacity-100`}
+              className={`${ROW_ACTION} text-danger ${HOVER_ONLY}`}
             >
               <TrashIcon size={16} />
             </button>

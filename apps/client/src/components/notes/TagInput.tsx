@@ -26,6 +26,7 @@ export function TagInput({ availableTags, selectedTagNames, onChange }: TagInput
 
   return (
     <div className="space-y-2">
+      {selectedTagNames.length > 0 && (
       <div className="flex min-h-8 flex-wrap items-center gap-2">
         {selectedTagNames.map((name) => (
           <span
@@ -44,6 +45,7 @@ export function TagInput({ availableTags, selectedTagNames, onChange }: TagInput
           </span>
         ))}
       </div>
+      )}
       <input
         list="available-tags"
         type="text"

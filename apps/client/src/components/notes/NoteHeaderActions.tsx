@@ -8,7 +8,8 @@ import { ShareDialog } from "../share/ShareDialog";
 import { relativeDate } from "../../lib/relativeDate";
 
 const ICON_BUTTON =
-  "grid size-11 place-items-center rounded-xl text-text-secondary transition-colors hover:bg-surface hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+  "grid size-11 place-items-center rounded-xl transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+const ICON_IDLE = "text-text-secondary hover:text-text-primary";
 
 /** The open note's space name, shown in the mobile header next to "back". */
 export function NoteHeaderSpace({ noteId }: { noteId: string }) {
@@ -47,7 +48,7 @@ export function NoteHeaderActions({ noteId }: { noteId: string }) {
         aria-label={isFavorite ? "Quitar de favoritas" : "Marcar como favorita"}
         aria-pressed={isFavorite}
         onClick={() => { void toggleFavorite(note.id).catch(() => undefined); }}
-        className={`${ICON_BUTTON} ${isFavorite ? "text-accent hover:text-accent" : ""}`}
+        className={`${ICON_BUTTON} ${isFavorite ? "text-accent" : ICON_IDLE}`}
       >
         <StarIcon size={22} filled={isFavorite} />
       </button>
@@ -56,7 +57,7 @@ export function NoteHeaderActions({ noteId }: { noteId: string }) {
         data-testid="note-header-share"
         aria-label="Compartir"
         onClick={() => setShareOpen(true)}
-        className={ICON_BUTTON}
+        className={`${ICON_BUTTON} ${ICON_IDLE}`}
       >
         <ShareIcon size={22} />
       </button>
@@ -66,7 +67,7 @@ export function NoteHeaderActions({ noteId }: { noteId: string }) {
         aria-label="Más acciones"
         aria-haspopup="dialog"
         onClick={() => setSheetOpen(true)}
-        className={ICON_BUTTON}
+        className={`${ICON_BUTTON} ${ICON_IDLE}`}
       >
         <MoreIcon size={22} />
       </button>

@@ -285,7 +285,7 @@ describe("MobileHomePage (PR3 hotfix — shell-redesign-v1)", () => {
     // Single-page list: the fallback button is hidden (no more data) and
     // a "— 1 notas —" end-of-list caption is rendered instead.
     expect(screen.queryByTestId("load-more")).not.toBeInTheDocument();
-    expect(screen.getByText(/—\s*1\s*notas\s*—/i)).toBeInTheDocument();
+    expect(screen.getByText(/—\s*1\s*nota\s*—/i)).toBeInTheDocument();
   });
 
   it("clicking 'Cargar más' calls useNoteStore.nextPage", async () => {

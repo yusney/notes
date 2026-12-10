@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import { MobileShell } from "./MobileShell";
@@ -24,10 +24,11 @@ import { useAuthStore } from "../../stores/useAuthStore";
 const { storeState, setStateSpy, DEFAULT_STORE_STATE } = vi.hoisted(() => {
   const DEFAULT_STORE_STATE = {
     activeNoteId: null as string | null,
-    tabs: [] as Array<{ id: string; name: string }>,
+    tabs: [] as Array<{ id: string; name: string; noteCount?: number }>,
     activeTabId: null as string | null,
     notes: [] as Array<Record<string, unknown>>,
     totalCount: 0,
+    isFavoriteOnly: false,
   };
   return {
     DEFAULT_STORE_STATE,
@@ -132,6 +133,30 @@ describe("MobileShell (PR2 — shell-redesign-v1)", () => {
     renderShell("/");
     expect(screen.getByTestId("mobile-space-title")).toHaveTextContent("Trabajo");
     expect(screen.getByTestId("mobile-space-title")).not.toHaveTextContent("Todas las notas");
+    expect(screen.getByTestId("mobile-space-count").textContent).toBe("1 nota");
+  });
+
+  it("counts from the spaces' note counts, before the list request answers", () => {
+    storeState.tabs = [
+      { id: "t1", name: "Trabajo", noteCount: 150 },
+      { id: "t2", name: "Viajes", noteCount: 2 },
+    ];
+    storeState.totalCount = 0;
+    renderShell("/");
+    expect(screen.getByTestId("mobile-space-count")).toHaveTextContent("152 notas");
+
+    cleanup();
+    storeState.activeTabId = "t2";
+    renderShell("/");
+    expect(screen.getByTestId("mobile-space-count")).toHaveTextContent("2 notas");
+  });
+
+  it("titles the favourites view 'Favoritas' and counts only the favourites", () => {
+    storeState.tabs = [{ id: "t1", name: "Trabajo", noteCount: 150 }];
+    storeState.isFavoriteOnly = true;
+    storeState.totalCount = 1;
+    renderShell("/favorites");
+    expect(screen.getByTestId("mobile-space-title")).toHaveTextContent("Favoritas");
     expect(screen.getByTestId("mobile-space-count").textContent).toBe("1 nota");
   });
 

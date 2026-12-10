@@ -220,7 +220,16 @@ function SpaceTitle({ onOpen }: { onOpen: () => void }) {
   const spaceName = useNoteStore((s) =>
     s.activeTabId ? (s.tabs.find((t) => t.id === s.activeTabId)?.name ?? null) : null
   );
-  const count = useNoteStore((s) => s.totalCount);
+  const favoritesOnly = useNoteStore((s) => s.isFavoriteOnly);
+  const heading = spaceName ?? (favoritesOnly ? "Favoritas" : "Todas las notas");
+  // Space counts come with the spaces (saved copy included), so they are
+  // right before the list request answers; the favourites view only has the
+  // list's own total.
+  const count = useNoteStore((s) => {
+    if (s.isFavoriteOnly || s.tabs.length === 0) return s.totalCount;
+    if (s.activeTabId) return s.tabs.find((t) => t.id === s.activeTabId)?.noteCount ?? s.totalCount;
+    return s.tabs.reduce((sum, t) => sum + (t.noteCount ?? 0), 0);
+  });
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2">
       <h1 className="min-w-0">
@@ -228,7 +237,7 @@ function SpaceTitle({ onOpen }: { onOpen: () => void }) {
           type="button"
           data-testid="mobile-space-title"
           onClick={onOpen}
-          aria-label={`Espacio: ${spaceName ?? "Todas las notas"}. Cambiar de espacio`}
+          aria-label={`Espacio: ${heading}. Cambiar de espacio`}
           className="flex min-h-11 min-w-0 max-w-full flex-col items-start justify-center rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           <span className="text-[11px] font-medium leading-tight text-text-secondary">
@@ -236,7 +245,7 @@ function SpaceTitle({ onOpen }: { onOpen: () => void }) {
           </span>
           <span className="flex min-w-0 max-w-full items-center gap-1">
             <span className="truncate text-lg font-bold leading-tight tracking-tight">
-              {spaceName ?? "Todas las notas"}
+              {heading}
             </span>
             <ChevronDownIcon size={16} className="shrink-0 text-text-secondary" />
           </span>
