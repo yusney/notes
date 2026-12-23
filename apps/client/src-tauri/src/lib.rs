@@ -342,6 +342,21 @@ pub fn run() {
             oauth_loopback::start_oauth_loopback
         ])
         .setup(move |app| {
+            // Windows (WebView2), macOS (WKWebView) and Android (the keyboard) spell
+            // check editable text with the system dictionaries. WebKitGTK has it off:
+            // turn it on for Spanish and English. Dictionaries that aren't installed
+            // are skipped.
+            #[cfg(target_os = "linux")]
+            if let Some(window) = app.get_webview_window("main") {
+                window.with_webview(|webview| {
+                    use webkit2gtk::{WebContextExt, WebViewExt};
+                    if let Some(context) = webview.inner().context() {
+                        context.set_spell_checking_enabled(true);
+                        context.set_spell_checking_languages(&["es_ES", "en_US"]);
+                    }
+                })?;
+            }
+
             // Stronghold vault is lazily initialised by `get_stronghold()` on
             // first command invocation — no eager registration needed here.
 

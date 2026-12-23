@@ -3,7 +3,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 // REQ-PERF-05 — lowlight CSS ships with the viewer lazy chunk.
 import "../../styles/lowlight.css";
 import { discoverAndRegisterGrammars } from "./grammarLoader";
-import { viewerExtensions, lowlight } from "./extensions";
+import { viewerExtensions, lowlight, spellcheckAttributes } from "./extensions";
 import type { Note } from "../../types";
 import { ShareDialog } from "../share/ShareDialog";
 import { EditIcon, NotesIcon, ShareIcon, StarIcon } from "../ui/icons";
@@ -74,6 +74,7 @@ export function NoteViewer({ note, onEdit, readOnly = true, spaceName, onToggleF
     content: note.content,
     editable: !effectiveReadOnly,
     immediatelyRender: false,
+    editorProps: { attributes: spellcheckAttributes },
   });
 
   // Lazy grammar discovery — fires on every editor update so freshly

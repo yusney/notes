@@ -716,6 +716,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-stronghold",
+ "webkit2gtk",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
  "zeroize",

@@ -6,7 +6,7 @@ import { useEditor, EditorContent } from "@tiptap/react";
 // previously in the cold-boot render-blocking chain via index.css).
 import "../../styles/lowlight.css";
 import { discoverAndRegisterGrammars } from "./grammarLoader";
-import { editorExtensions, lowlight } from "./extensions";
+import { editorExtensions, lowlight, spellcheckAttributes } from "./extensions";
 import { useAutoSave, type SaveStatus } from "../../hooks/useAutoSave";
 import type { Note, Tag } from "../../types";
 import { TagInput } from "../notes/TagInput";
@@ -279,6 +279,7 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
       setEditorContent(editor.getHTML());
     },
     editorProps: {
+      attributes: spellcheckAttributes,
       handlePaste(view, event) {
         const text = event.clipboardData?.getData("text/plain");
         if (!text) return false;
