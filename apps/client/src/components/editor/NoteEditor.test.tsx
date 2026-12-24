@@ -498,6 +498,12 @@ describe("NoteEditor", () => {
       expect(extensions.length).toBeGreaterThanOrEqual(7);
     });
 
+    it("turns on the webview spell checker", () => {
+      render(<NoteEditor note={mockNote} onSave={vi.fn()} />);
+      const callArgs = vi.mocked(useEditor).mock.calls[0]?.[0];
+      expect(callArgs?.editorProps?.attributes).toMatchObject({ spellcheck: "true" });
+    });
+
     it("StarterKit is configured with codeBlock: false so CodeBlockLowlight is used", () => {
       render(<NoteEditor note={mockNote} onSave={vi.fn()} />);
       // The editor content area must still render (no crash from extension conflict)

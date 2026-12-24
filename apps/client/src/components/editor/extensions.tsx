@@ -19,7 +19,7 @@
  * single lowlight across editor and viewer means a grammar loaded
  * by one is reused by the other (no duplicate fetch).
  */
-import { ReactNodeViewRenderer, Extension } from "@tiptap/react";
+import { ReactNodeViewRenderer, Extension, Decoration } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
 import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
 import { Link } from "@tiptap/extension-link";
@@ -40,6 +40,36 @@ import { CodeBlockCopyButton } from "./CodeBlockCopyButton";
  * can hook into the same instance. See REQ-GRMR-01.
  */
 export const lowlight = createLazyLowlight();
+
+/**
+ * The webview's spell checker (system dictionaries, Spanish and English) underlines
+ * prose only: code blocks and inline code get spellcheck="false". Decorations are
+ * display-only, so the attribute never reaches the stored HTML.
+ */
+/** Root attributes for the editor and the viewer: the webview's spell checker is on. */
+export const spellcheckAttributes = { spellcheck: "true" };
+
+const NoSpellcheckInCode = Extension.create({
+  name: "noSpellcheckInCode",
+  addDecorations() {
+    return {
+      create: ({ state }) => {
+        const decorations: Decoration[] = [];
+        state.doc.descendants((node, pos) => {
+          if (node.type.name === "codeBlock") {
+            decorations.push(Decoration.Node(pos, pos + node.nodeSize, { spellcheck: "false" }));
+            return false;
+          }
+          if (node.isText && node.marks.some((mark) => mark.type.name === "code")) {
+            decorations.push(Decoration.Inline(pos, pos + node.nodeSize, { spellcheck: "false" }));
+          }
+          return true;
+        });
+        return decorations;
+      },
+    };
+  },
+});
 
 /**
  * Stored note HTML (the editor's own `getHTML()`) always starts with a block tag.
@@ -118,6 +148,7 @@ export const editorExtensions = [
   TableCell,
   TableHeader,
   StoredHtmlAwareMarkdown.configure({ transformPastedText: true, transformCopiedText: false }),
+  NoSpellcheckInCode,
 ];
 
 /**
@@ -136,6 +167,7 @@ export const viewerExtensions = [
   // off because the viewer is read-only — there's no paste/copy flow
   // to convert.
   StoredHtmlAwareMarkdown.configure({ transformPastedText: false, transformCopiedText: false }),
+  NoSpellcheckInCode,
   Link.configure({
     openOnClick: true,
     HTMLAttributes: { target: "_blank", rel: "noopener noreferrer" },

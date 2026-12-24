@@ -17,6 +17,17 @@ The client app talks to the Notes API defined in `../api/Notes.Api`. When debugg
 
 Default ports: `8080` if API runs via `docker-compose`, `5000` if via `dotnet run`. See the root [README.md](../../README.md#api-documentation) for full details.
 
+## Spell checking
+
+The editor uses the spell checker of each platform's webview, with the system dictionaries. Code blocks and inline code are not checked.
+
+| Platform | Checker | Languages |
+|----------|---------|-----------|
+| Windows (WebView2) | Built in | The languages set in Windows |
+| macOS (WKWebView) | Built in | The languages set in macOS |
+| Linux (WebKitGTK) | Turned on in `src-tauri/src/lib.rs` | Spanish (`es_ES`) and English (`en_US`), when their Hunspell dictionaries are installed (for example `hunspell-es` and `hunspell-en-us`) |
+| Android | The keyboard (for example Gboard) | The keyboard's languages |
+
 ## Build for Android
 
 Same Tauri v2 project builds the Android target (`minSdkVersion: 30`, `versionCode: 1`, `productName: Notes`, `identifier: dev.donduque.notes` — defined in `src-tauri/tauri.conf.json` under `bundle.android`). The Android target is generated on first build via `pnpm tauri android init` (output at `apps/client/src-tauri/gen/android/`).

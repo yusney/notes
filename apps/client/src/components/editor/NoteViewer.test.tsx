@@ -204,6 +204,12 @@ describe("NoteViewer", () => {
     });
   });
 
+  it("turns on the webview spell checker, for when the viewer is editable", () => {
+    render(<NoteViewer note={mockNote} onEdit={vi.fn()} />, { wrapper: routerWrapper });
+    const callArgs = vi.mocked(useEditor).mock.calls[0]?.[0];
+    expect(callArgs?.editorProps?.attributes).toMatchObject({ spellcheck: "true" });
+  });
+
   describe("link rendering", () => {
     it("configures Link extension with openOnClick: true", () => {
       render(<NoteViewer note={mockNote} onEdit={vi.fn()} />, { wrapper: routerWrapper });
