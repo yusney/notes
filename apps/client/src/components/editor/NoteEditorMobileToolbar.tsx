@@ -1,3 +1,4 @@
+import { insertSecretBlock } from "./secretBlock";
 import type { Editor } from "@tiptap/react";
 
 /**
@@ -125,6 +126,14 @@ export function NoteEditorMobileToolbar({ editor }: NoteEditorMobileToolbarProps
         label="Bloque de código"
       >
         <span aria-hidden="true" className="font-mono text-[10px] leading-none">{"<>"}</span>
+      </MobileButton>
+
+      <MobileButton
+        onClick={() => insertSecretBlock(editor)}
+        active={editor.isActive("secretBlock")}
+        label="Bloque secreto"
+      >
+        <span aria-hidden="true" className="text-[12px] leading-none">🔒</span>
       </MobileButton>
 
       <MobileButton onClick={handleLinkClick} active={editor.isActive("link")} label="Enlace">

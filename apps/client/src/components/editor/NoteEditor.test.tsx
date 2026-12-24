@@ -103,6 +103,8 @@ vi.mock("@tiptap/react", () => ({
   Extension: {
     create: vi.fn((config: Record<string, unknown>) => config),
   },
+  Node: { create: vi.fn((config: Record<string, unknown>) => config) },
+  mergeAttributes: vi.fn(),
 }));
 
 const mockTags: Tag[] = [
@@ -226,6 +228,13 @@ describe("NoteEditor", () => {
     expect(screen.getByRole("button", { name: /cita/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /código en línea/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /bloque de código/i })).toBeInTheDocument();
+  });
+
+  it("inserts a secret block from the toolbar", () => {
+    mockInsertContentRun.mockClear();
+    render(<NoteEditor note={mockNote} onSave={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /bloque secreto/i }));
+    expect(mockInsertContentRun).toHaveBeenCalled();
   });
 
   it("renders tags from note.tags as chips", () => {

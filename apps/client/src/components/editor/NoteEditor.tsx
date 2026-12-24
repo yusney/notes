@@ -1,4 +1,5 @@
 /* eslint-disable react-doctor/prefer-tag-over-role -- div[role=status] is correct ARIA live region; no native HTML equivalent */
+import { insertSecretBlock } from "./secretBlock";
 import { NoteConflictBanner } from "./NoteConflictBanner";
 import { useEffect, useReducer, useRef } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
@@ -149,6 +150,13 @@ function EditorToolbar({ editor }: EditorToolbarProps) {
         title="Bloque de código"
       >
         <span className="font-mono text-[9px] leading-none">{"<>"}</span>
+      </ToolbarButton>
+      <ToolbarButton
+        onClick={() => insertSecretBlock(editor)}
+        active={editor.isActive("secretBlock")}
+        title="Bloque secreto"
+      >
+        <span aria-hidden="true" className="text-[10px] leading-none">🔒</span>
       </ToolbarButton>
 
       <div className="mx-1 h-4 w-px bg-border" />
