@@ -100,10 +100,74 @@ jobs:
           projectPath: apps/client
           tagName: ${{ github.ref_name }}
           releaseName: "Notes ${{ github.ref_name }}"
-          releaseBody: "See the release notes below."
+          releaseBody: |
+            See the release notes below.
+
+            Code signing policy: https://github.com/yusney/notes/blob/main/CODE_SIGNING.md
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  # ── Windows: Authenticode signing via SignPath ──────────────────────────────
+  # Signs the NSIS installer (.exe) and the MSI with the SignPath Foundation
+  # certificate for open source projects, so Windows shows a verified
+  # publisher instead of an unknown one. Off until the repository variable SIGNPATH_ORGANIZATION_ID is
+  # set: until then releases ship unsigned Windows installers, as before.
+  # Each signing request waits for manual approval in SignPath. See
+  # RELEASING.md ("Sign the Windows installers") and CODE_SIGNING.md.
+  sign-windows:
+    name: Sign Windows installers
+    needs: [build-tauri]
+    if: vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download the unsigned installers from the draft release
+        run: |
+          gh release download "$GITHUB_REF_NAME" --dir unsigned \
+            --pattern '*_x64-setup.exe' --pattern '*_x64_en-US.msi'
+          ls -l unsigned
+
+      - name: Upload the unsigned installers for SignPath
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-unsigned
+          path: unsigned/
+          if-no-files-found: error
+          # A rerun (after a timeout or a rejected request) uploads it again.
+          overwrite: true
+
+      - name: Read the version from the tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Sign with SignPath
+        # Pinned to the v2 commit: this step receives the SignPath API token.
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          # The artifact configuration only signs files of this product version.
+          parameters: |
+            version: ${{ toJSON(steps.version.outputs.version) }}
+          # Leaves time to approve the request in SignPath.
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - name: Replace the installers in the draft release with the signed ones
+        run: |
+          ls -l signed
+          test "$(find signed -type f | wc -l)" -eq 2
+          gh release upload "$GITHUB_REF_NAME" signed/* --clobber
 
   # ── Android: signed release AAB ─────────────────────────────────────────────
   # Builds the Android App Bundle (.aab) signed with the upload keystore from

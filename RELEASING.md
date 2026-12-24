@@ -11,6 +11,7 @@ steps for the first production release.
    - [Configure GitHub repository secrets](#configure-github-repository-secrets)
    - [Create the Google Play Developer account](#create-the-google-play-developer-account)
    - [Register the app on Play Console](#register-the-app-on-play-console)
+   - [Sign the Windows installers](#sign-the-windows-installers)
 2. [Cutting a release](#cutting-a-release)
 3. [First release to Google Play](#first-release-to-google-play)
 4. [Subsequent releases](#subsequent-releases)
@@ -157,6 +158,63 @@ before the first upload:
   - Phone screenshots (minimum 2, 16:9 or 9:16, 320-3840 px)
 - **Release** → **Production** (this is where the first upload goes)
 
+### Sign the Windows installers
+
+Unsigned Windows installers make SmartScreen warn about an unknown publisher.
+The `sign-windows` job in `release.yml` signs the `.exe` and the `.msi` with
+the free [SignPath Foundation](https://signpath.org) certificate for open
+source projects. The job is skipped until `SIGNPATH_ORGANIZATION_ID` is set,
+so releases keep shipping unsigned installers until SignPath approves the
+project. [CODE_SIGNING.md](./CODE_SIGNING.md) is the code signing policy
+SignPath asks the project to publish.
+
+Signing changes the publisher Windows shows from unknown to
+**SignPath Foundation**. SmartScreen may still warn about a new release until
+enough people have downloaded it. Only the installers are signed, not the app
+executable inside them.
+
+1. Turn on two-factor authentication on GitHub and on SignPath: the
+   foundation requires it for every team member.
+2. Apply at <https://signpath.org/apply> with this repository. Approval takes
+   one to two weeks, and SignPath may turn down small projects.
+3. In SignPath, once the project exists:
+   - Add GitHub.com as a trusted build system and link it to the project.
+   - Create an artifact configuration (make it the default) for the zip the
+     workflow uploads. The foundation requires the product name and version
+     to be enforced; the workflow passes the version from the tag:
+
+     ```xml
+     <?xml version="1.0" encoding="utf-8"?>
+     <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+       <parameters>
+         <parameter name="version" required="true" />
+       </parameters>
+       <zip-file>
+         <pe-file path="*_x64-setup.exe" product-name="Notes" product-version="${version}">
+           <authenticode-sign />
+         </pe-file>
+         <msi-file path="*_x64_en-US.msi" subject="Notes">
+           <authenticode-sign />
+         </msi-file>
+       </zip-file>
+     </artifact-configuration>
+     ```
+
+   - Create an API token for a CI user that may submit to the release signing
+     policy.
+4. In GitHub, `Settings → Secrets and variables → Actions`:
+
+   | Kind | Name | Value |
+   |---|---|---|
+   | Secret | `SIGNPATH_API_TOKEN` | The SignPath API token |
+   | Variable | `SIGNPATH_ORGANIZATION_ID` | Your SignPath organization ID |
+   | Variable | `SIGNPATH_PROJECT_SLUG` | The SignPath project slug |
+   | Variable | `SIGNPATH_SIGNING_POLICY_SLUG` | The release signing policy slug |
+
+From the next tag on, each release waits for you to approve its signing
+request in SignPath (the job gives up after one hour), then replaces the two
+installers in the draft release with the signed ones.
+
 ---
 
 ## Cutting a release
@@ -202,12 +260,16 @@ trigger for both `release.yml` and the AAB build inside it.
 
 ### 3. Watch the CI
 
-`.github/workflows/release.yml` runs five jobs:
+`.github/workflows/release.yml` runs these jobs:
 
 - `test-backend` — .NET unit tests
 - `test-frontend` — vitest + tsc
 - `build-tauri` (matrix: ubuntu / windows / macos) — desktop installers
   via `tauri-apps/tauri-action@v0`
+- `sign-windows` — signs the Windows `.exe` and `.msi` in the draft
+  release through SignPath, once that is set up (see
+  [Sign the Windows installers](#sign-the-windows-installers)); skipped
+  otherwise
 - `build-android` — signed release AAB via `pnpm tauri android build --aab`
 - `attach-android` — attaches the AAB to the draft release once every
   desktop build has finished
@@ -248,6 +310,9 @@ Once CI is green:
   `notes-android-release-aab.zip` from the workflow run
 - **GitHub Releases draft**: the `.aab` is attached to the draft release
   for tag `vX.Y.Z`
+
+When Windows signing is on, publish the draft only after `sign-windows`
+finished: until then it holds the unsigned installers.
 
 ---
 
@@ -437,11 +502,11 @@ you forgot to bump `version`, this error appears.
   (currently not configured) can push delta updates to installed users
   without requiring them to download a new installer. See the
   `tauri-plugin-updater` docs when ready to enable this.
-- **Code signing on macOS / Windows** — currently desktop builds ship
-  unsigned (`APPLE_SIGNING_IDENTITY: "-"`). To distribute desktop
-  builds outside the Mac App Store / outside Microsoft Store, you'll
-  need macOS Developer ID and a Windows code-signing certificate. Add
-  them as GitHub Secrets and wire them into the `tauri-action` step.
+- **Code signing on macOS** — macOS builds ship unsigned
+  (`APPLE_SIGNING_IDENTITY: "-"`). Distributing them outside the Mac App
+  Store without warnings needs an Apple Developer ID. Windows signing goes
+  through SignPath (see
+  [Sign the Windows installers](#sign-the-windows-installers)).
 - **Crash reporting** — Firebase Crashlytics or Sentry for production
   builds. Currently the app has no production telemetry. Add the
   client SDK, configure dSYM / ProGuard mapping uploads, and wire

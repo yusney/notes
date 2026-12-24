@@ -171,6 +171,13 @@ VITE_API_BASE_URL=https://api.your-domain.com pnpm tauri build
 
 Requires macOS runner (code signing recommended for distribution).
 
+## Code signing policy
+
+Windows installers are signed through SignPath once the project is approved.
+Free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org). See
+[CODE_SIGNING.md](./CODE_SIGNING.md) for the full policy.
+
 ## CI/CD
 
 GitHub Actions runs on every push/PR to `main`:
@@ -180,7 +187,7 @@ GitHub Actions runs on every push/PR to `main`:
 | `.github/workflows/ci.yml` | push / PR to `main` | Backend test + frontend type-check/unit + web build + Docker build validation; on `main`, publishes the API image to GHCR and redeploys it in Dokploy |
 | `.github/workflows/release-check.yml` | PR to `main` touching the release/Android build | Runs the exact signed Android release build (`android-release-aab.yml`, shared with `release.yml`) with a throwaway key, so a broken release build fails on the PR instead of on the tag |
 | `.github/workflows/build.yml` | push / PR to `main` or manual dispatch | Desktop installers (Linux .deb/.rpm/AppImage, Windows .msi/.exe, macOS universal .dmg) + Android debug APK, uploaded as workflow artifacts (30 days). Not signed for distribution. |
-| `.github/workflows/release.yml` | push tag `v*` | Desktop installers for Linux / Windows / macOS + signed Android release AAB. Attaches all artifacts to a draft GitHub Release. See [RELEASING.md](./RELEASING.md) for the full pipeline, including first-upload to Google Play. |
+| `.github/workflows/release.yml` | push tag `v*` | Desktop installers for Linux / Windows / macOS + signed Android release AAB. Windows installers are signed through SignPath once it is set up ([CODE_SIGNING.md](./CODE_SIGNING.md)). Attaches all artifacts to a draft GitHub Release. See [RELEASING.md](./RELEASING.md) for the full pipeline, including first-upload to Google Play. |
 
 ## Releasing
 
