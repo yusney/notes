@@ -4,6 +4,7 @@ import { apiClient } from "../api/client";
 import { PasswordInput } from "../components/ui/PasswordInput";
 import { DeleteAccountDialog } from "../components/profile/DeleteAccountDialog";
 import { AccessTokensSection } from "../components/profile/AccessTokensSection";
+import { SecretKeySection } from "../components/profile/SecretKeySection";
 import { MobileShell } from "../components/layout/MobileShell";
 import { MobilePageFrame } from "../components/layout/MobilePageFrame";
 import { useIsMobileViewport } from "../hooks/useIsMobileViewport";
@@ -212,6 +213,7 @@ export function ProfilePage() {
         )}
 
         {profile && <AccessTokensSection />}
+        {profile && <SecretKeySection />}
 
         {profile && (
           <section className="space-y-3 border-t border-border pt-6">
