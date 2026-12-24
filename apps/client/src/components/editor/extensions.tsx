@@ -32,6 +32,7 @@ import { TableHeader } from "@tiptap/extension-table-header";
 import { Markdown } from "tiptap-markdown";
 import { createLazyLowlight } from "./grammarLoader";
 import { CodeBlockCopyButton } from "./CodeBlockCopyButton";
+import { SecretBlock } from "./secretBlock";
 
 /**
  * Lazy grammar registry — shared between editor and viewer so a
@@ -149,6 +150,7 @@ export const editorExtensions = [
   TableHeader,
   StoredHtmlAwareMarkdown.configure({ transformPastedText: true, transformCopiedText: false }),
   NoSpellcheckInCode,
+  SecretBlock,
 ];
 
 /**
@@ -178,4 +180,5 @@ export const viewerExtensions = [
   TableRow,
   TableCell,
   TableHeader,
+  SecretBlock,
 ];

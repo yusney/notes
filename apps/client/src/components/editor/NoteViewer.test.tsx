@@ -61,6 +61,8 @@ vi.mock("@tiptap/react", () => ({
   // for fast-refresh). We mock it as a no-op class so the viewer test
   // can import the extension array without the real TipTap Extension.
   Extension: { create: vi.fn(() => ({})) },
+  Node: { create: vi.fn(() => ({})) },
+  mergeAttributes: vi.fn(),
 }));
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────

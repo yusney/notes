@@ -245,6 +245,16 @@ To redeploy by hand, use **Deploy** in the Dokploy panel. Set production secrets
 | GET | `/account-deletion` | No | Public account deletion instructions page (Spanish) |
 | GET/POST | `/api/access-tokens` | JWT | List or create personal access tokens (`{ "name", "canWrite" }`); the plain token is returned only on creation |
 | DELETE | `/api/access-tokens/{id}` | JWT | Revoke a personal access token → `204` |
+| GET/POST/PUT | `/api/user/secret-key` | JWT | Secret blocks key: the client's password-wrapped master key and its recovery copy (opaque base64). `GET` → `404` when not set up; `POST` creates it once (`409` if it exists); `PUT` replaces the password wrap |
+
+### Secret blocks
+
+Part of a note can be a **secret block** (lock button in the editor toolbar). Its content is encrypted in the client with AES-GCM (WebCrypto); the note stores only the ciphertext, so the API, search, shared links and MCP never see the plaintext.
+
+- One secret password (set in Profile, separate from the account password) unlocks every block on every device. It derives a key (PBKDF2-SHA256, 600,000 iterations) that wraps a random master key; only the wrapped key is stored, at `/api/user/secret-key`.
+- A recovery code, shown once at setup, can set a new password. A lost password and recovery code cannot be recovered.
+- The key lives only in memory and locks 5 minutes after last use, on "Bloquear ahora" or on sign-out.
+- Search does not find text inside secret blocks, and note titles are not encrypted.
 
 ### MCP server
 
