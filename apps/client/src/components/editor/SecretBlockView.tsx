@@ -30,7 +30,10 @@ export function SecretBlockView({
   const ciphertext = (node.attrs.ciphertext as string | null) || null;
   const editable = editor.isEditable;
 
-  const [plaintext, setPlaintext] = useState<string | null>(null);
+  // A block just inserted while the key is unlocked opens ready to write.
+  const [plaintext, setPlaintext] = useState<string | null>(() =>
+    editable && !ciphertext && useSecretKeyStore.getState().status === "unlocked" ? "" : null,
+  );
   const [askPassword, setAskPassword] = useState(false);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -44,19 +47,17 @@ export function SecretBlockView({
     if (status === "unknown") void load();
   }, [status, load]);
 
-  // A lock (manual, auto-lock or sign-out) hides the plaintext.
-  useEffect(() => {
-    if (status !== "unlocked") {
-      if (pending.current) clearTimeout(pending.current);
-      pending.current = null;
-      setPlaintext(null);
-    }
-  }, [status]);
-
-  // A block just inserted while the key is unlocked opens ready to write.
-  useEffect(() => {
-    if (editable && !ciphertext && status === "unlocked" && plaintext === null) setPlaintext("");
-  }, [editable, ciphertext, status, plaintext]);
+  // A lock (manual, auto-lock or sign-out) drops the plaintext from memory.
+  useEffect(
+    () =>
+      useSecretKeyStore.subscribe((state) => {
+        if (state.status === "unlocked") return;
+        if (pending.current) clearTimeout(pending.current);
+        pending.current = null;
+        setPlaintext(null);
+      }),
+    [],
+  );
 
   useEffect(
     () => () => {

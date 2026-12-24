@@ -122,7 +122,9 @@ async function unwrap(secret: string, salt: string, wrappedKey: string, iteratio
 function generateRecoveryCode(): string {
   // 256 is a multiple of 32, so the low five bits are unbiased.
   const chars = Array.from(randomBytes(RECOVERY_CODE_LENGTH), (byte) => RECOVERY_ALPHABET[byte & 31]);
-  return chars.join("").match(/.{4}/g)!.join("-");
+  const groups: string[] = [];
+  for (let i = 0; i < chars.length; i += 4) groups.push(chars.slice(i, i + 4).join(""));
+  return groups.join("-");
 }
 
 export function normalizeRecoveryCode(code: string): string {
