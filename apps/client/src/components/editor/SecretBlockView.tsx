@@ -41,7 +41,17 @@ export function SecretBlockView({
   const [copied, setCopied] = useState(false);
 
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Bumped whenever revealed text becomes stale; async work started before a bump is dropped. */
   const editSeq = useRef(0);
+  /** The last ciphertext this view wrote itself, so its own update is not mistaken for a replacement. */
+  const written = useRef<string | null>(ciphertext);
+
+  function forget() {
+    if (pending.current) clearTimeout(pending.current);
+    pending.current = null;
+    editSeq.current += 1;
+    setPlaintext(null);
+  }
 
   useEffect(() => {
     if (status === "unknown") void load();
@@ -51,13 +61,19 @@ export function SecretBlockView({
   useEffect(
     () =>
       useSecretKeyStore.subscribe((state) => {
-        if (state.status === "unlocked") return;
-        if (pending.current) clearTimeout(pending.current);
-        pending.current = null;
-        setPlaintext(null);
+        if (state.status !== "unlocked") forget();
       }),
     [],
   );
+
+  // ProseMirror reuses this view when the node's ciphertext is replaced (sync, conflict
+  // resolution, undo, another note loaded in the viewer): the revealed text belongs to the
+  // old ciphertext, so hide it and drop any pending edit instead of writing it into the new one.
+  useEffect(() => {
+    if (ciphertext === written.current) return;
+    written.current = ciphertext;
+    forget();
+  }, [ciphertext]);
 
   useEffect(
     () => () => {
@@ -68,8 +84,11 @@ export function SecretBlockView({
 
   async function reveal() {
     setError(null);
+    const seq = editSeq.current;
     try {
-      setPlaintext(ciphertext ? await decrypt(ciphertext) : "");
+      const text = ciphertext ? await decrypt(ciphertext) : "";
+      // Locked or replaced while decrypting: don't show stale text.
+      if (seq === editSeq.current && useSecretKeyStore.getState().status === "unlocked") setPlaintext(text);
     } catch (err) {
       setError(
         err instanceof MalformedSecretError
@@ -105,7 +124,9 @@ export function SecretBlockView({
     const seq = ++editSeq.current;
     void encrypt(text)
       .then((blob) => {
-        if (seq === editSeq.current) updateAttributes({ ciphertext: blob });
+        if (seq !== editSeq.current) return;
+        written.current = blob;
+        updateAttributes({ ciphertext: blob });
       })
       .catch(() => setError("No se pudo guardar el bloque: desbloquealo de nuevo."));
   }

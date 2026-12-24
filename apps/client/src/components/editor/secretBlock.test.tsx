@@ -58,11 +58,15 @@ describe("SecretBlockView", () => {
 
   function renderView(ciphertext: string | null, isEditable: boolean) {
     const updateAttributes = vi.fn();
-    const node = { attrs: { ciphertext } } as never;
     const editor = { isEditable } as never;
-    render(<SecretBlockView node={node} editor={editor} updateAttributes={updateAttributes} />);
+    const view = (value: string | null) => (
+      <SecretBlockView node={{ attrs: { ciphertext: value } } as never} editor={editor} updateAttributes={updateAttributes} />
+    );
+    const { rerender } = render(view(ciphertext));
+    renderView.rerender = (value: string | null) => rerender(view(value));
     return updateAttributes;
   }
+  renderView.rerender = (_value: string | null) => {};
 
   it("asks for the password when locked, then shows the decrypted text", async () => {
     useSecretKeyStore.setState({ status: "locked", payload });
@@ -113,6 +117,44 @@ describe("SecretBlockView", () => {
 
     act(() => useSecretKeyStore.getState().lock());
     expect(screen.queryByText("pin 1234")).toBeNull();
+  });
+
+  it.each([
+    ["viewer", false],
+    ["editor", true],
+  ])("hides revealed text when the %s gets another block's ciphertext", async (_name, editable) => {
+    useSecretKeyStore.setState({ status: "unlocked", payload, masterKey });
+    renderView(await encryptSecret(masterKey, "SECRET-A"), editable);
+    fireEvent.click(screen.getByRole("button", { name: "Mostrar" }));
+    await waitFor(() => expect(screen.getByLabelText("Contenido secreto")).toBeTruthy());
+
+    act(() => renderView.rerender("v1:other:block"));
+    expect(screen.queryByLabelText("Contenido secreto")).toBeNull();
+    expect(screen.getByRole("button", { name: "Mostrar" })).toBeTruthy();
+  });
+
+  it("drops a pending edit when the block's ciphertext is replaced", async () => {
+    useSecretKeyStore.setState({ status: "unlocked", payload, masterKey });
+    const updateAttributes = renderView(await encryptSecret(masterKey, "SECRET-A"), true);
+    fireEvent.click(screen.getByRole("button", { name: "Mostrar" }));
+    const textarea = await screen.findByLabelText("Contenido secreto");
+
+    fireEvent.change(textarea, { target: { value: "SECRET-A!" } });
+    const other = await encryptSecret(masterKey, "SECRET-B");
+    act(() => renderView.rerender(other));
+    await new Promise((resolve) => setTimeout(resolve, SECRET_BLOCK_ENCRYPT_DELAY_MS + 300));
+
+    expect(updateAttributes).not.toHaveBeenCalled();
+  });
+
+  it("keeps the text open after its own encrypted write comes back", async () => {
+    useSecretKeyStore.setState({ status: "unlocked", payload, masterKey });
+    const updateAttributes = renderView(null, true);
+    fireEvent.change(await screen.findByLabelText("Contenido secreto"), { target: { value: "mine" } });
+    await waitFor(() => expect(updateAttributes).toHaveBeenCalled(), { timeout: 2000 });
+
+    act(() => renderView.rerender(updateAttributes.mock.calls[0][0].ciphertext));
+    expect((screen.getByLabelText("Contenido secreto") as HTMLTextAreaElement).value).toBe("mine");
   });
 
   it("points to Perfil when no secret password exists yet", () => {
