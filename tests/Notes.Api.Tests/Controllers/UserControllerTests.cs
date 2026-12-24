@@ -473,6 +473,179 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
         + await db.PersonalAccessTokens.CountAsync(t => t.UserId == userId)
         + await db.UserPreferences.CountAsync(p => p.UserId == userId);
 
+    // ── /api/user/secret-key ──────────────────────────────────────────────────
+
+    private const string SecretKeyUrl = "/api/user/secret-key";
+
+    private static object NewSecretKey() => new
+    {
+        kdfIterations = 600_000,
+        passwordSalt = "cHM=",
+        passwordWrappedKey = "cHc=",
+        recoverySalt = "cnM=",
+        recoveryWrappedKey = "cnc="
+    };
+
+    private async Task<UserSecretKey?> StoredSecretKeyAsync(HttpClient client)
+    {
+        var token = client.DefaultRequestHeaders.Authorization!.Parameter!.Split('.')[1];
+        var payload = JsonDocument.Parse(Microsoft.IdentityModel.Tokens.Base64UrlEncoder.Decode(token));
+        var userId = Guid.Parse(payload.RootElement.GetProperty("sub").GetString()!);
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await db.UserSecretKeys.AsNoTracking().SingleOrDefaultAsync(k => k.UserId == userId);
+    }
+
+    [Theory]
+    [InlineData("GET")]
+    [InlineData("POST")]
+    [InlineData("PUT")]
+    public async Task SecretKey_Unauthenticated_Returns401(string method)
+    {
+        var request = new HttpRequestMessage(new HttpMethod(method), SecretKeyUrl);
+        if (method != "GET") request.Content = JsonContent.Create(NewSecretKey());
+
+        var response = await _factory.CreateClient().SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task GetSecretKey_None_Returns404()
+    {
+        var client = await AuthenticatedClientAsync();
+
+        var response = await client.GetAsync(SecretKeyUrl);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await StoredSecretKeyAsync(client)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CreateSecretKey_Returns201_AndOnlyTheOwnerReadsIt()
+    {
+        var client = await AuthenticatedClientAsync();
+
+        var response = await client.PostAsJsonAsync(SecretKeyUrl, NewSecretKey());
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var created = await response.Content.ReadFromJsonAsync<JsonElement>();
+        created.GetProperty("recoveryWrappedKey").GetString().Should().Be("cnc=");
+        var read = await client.GetFromJsonAsync<JsonElement>(SecretKeyUrl);
+        read.GetProperty("kdfIterations").GetInt32().Should().Be(600_000);
+        read.GetProperty("passwordSalt").GetString().Should().Be("cHM=");
+        read.GetProperty("passwordWrappedKey").GetString().Should().Be("cHc=");
+        read.GetProperty("recoverySalt").GetString().Should().Be("cnM=");
+        read.TryGetProperty("updatedAt", out _).Should().BeTrue();
+        (await StoredSecretKeyAsync(client))!.PasswordWrappedKey.Should().Be("cHc=");
+
+        var other = await AuthenticatedClientAsync();
+        (await other.GetAsync(SecretKeyUrl)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task CreateSecretKey_Twice_Returns409_WithoutOverwriting()
+    {
+        var client = await AuthenticatedClientAsync();
+        await client.PostAsJsonAsync(SecretKeyUrl, NewSecretKey());
+
+        var response = await client.PostAsJsonAsync(SecretKeyUrl, new
+        {
+            kdfIterations = 700_000,
+            passwordSalt = "eA==",
+            passwordWrappedKey = "eA==",
+            recoverySalt = "eA==",
+            recoveryWrappedKey = "eA=="
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var stored = await StoredSecretKeyAsync(client);
+        stored!.PasswordWrappedKey.Should().Be("cHc=");
+        stored.RecoveryWrappedKey.Should().Be("cnc=");
+    }
+
+    [Fact]
+    public async Task UpdateSecretKey_Rewraps_KeepingRecovery()
+    {
+        var client = await AuthenticatedClientAsync();
+        await client.PostAsJsonAsync(SecretKeyUrl, NewSecretKey());
+
+        var response = await client.PutAsJsonAsync(SecretKeyUrl, new
+        {
+            kdfIterations = 700_000,
+            passwordSalt = "eA==",
+            passwordWrappedKey = "eQ=="
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("passwordWrappedKey").GetString().Should().Be("eQ==");
+        body.GetProperty("recoveryWrappedKey").GetString().Should().Be("cnc=");
+        var stored = await StoredSecretKeyAsync(client);
+        stored!.KdfIterations.Should().Be(700_000);
+        stored.PasswordSalt.Should().Be("eA==");
+        stored.RecoverySalt.Should().Be("cnM=");
+    }
+
+    [Fact]
+    public async Task UpdateSecretKey_None_Returns404()
+    {
+        var client = await AuthenticatedClientAsync();
+
+        var response = await client.PutAsJsonAsync(SecretKeyUrl, new
+        {
+            kdfIterations = 700_000,
+            passwordSalt = "eA==",
+            passwordWrappedKey = "eQ=="
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await StoredSecretKeyAsync(client)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"kdfIterations":1,"passwordSalt":"cHM=","passwordWrappedKey":"cHc=","recoverySalt":"cnM=","recoveryWrappedKey":"cnc="}""")]
+    [InlineData("""{"kdfIterations":600000,"passwordSalt":"not base64!","passwordWrappedKey":"cHc=","recoverySalt":"cnM=","recoveryWrappedKey":"cnc="}""")]
+    public async Task CreateSecretKey_Invalid_Returns400_AndStoresNothing(string json)
+    {
+        var client = await AuthenticatedClientAsync();
+
+        var response = await client.PostAsync(SecretKeyUrl, new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await StoredSecretKeyAsync(client)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task UpdateSecretKey_Invalid_Returns400_AndKeepsTheKey()
+    {
+        var client = await AuthenticatedClientAsync();
+        await client.PostAsJsonAsync(SecretKeyUrl, NewSecretKey());
+
+        var response = await client.PutAsJsonAsync(SecretKeyUrl, new
+        {
+            kdfIterations = 600_000,
+            passwordSalt = "",
+            passwordWrappedKey = "eQ=="
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await StoredSecretKeyAsync(client))!.PasswordWrappedKey.Should().Be("cHc=");
+    }
+
+    [Fact]
+    public async Task DeleteAccount_RemovesTheSecretKey()
+    {
+        var client = await AuthenticatedClientAsync();
+        await client.PostAsJsonAsync(SecretKeyUrl, NewSecretKey());
+
+        var response = await client.SendAsync(BuildDeleteAccountRequest(new { password = "SecurePass1!" }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await StoredSecretKeyAsync(client)).Should().BeNull();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private async Task<HttpClient> OAuthClientAsync(bool setPasswordViaReset)

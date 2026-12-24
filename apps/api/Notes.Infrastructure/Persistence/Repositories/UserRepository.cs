@@ -50,6 +50,7 @@ public sealed class UserRepository : IUserRepository
         _db.PasswordResetTokens.RemoveRange(await _db.PasswordResetTokens.Where(p => p.UserId == userId).ToListAsync(ct));
         _db.PersonalAccessTokens.RemoveRange(await _db.PersonalAccessTokens.Where(t => t.UserId == userId).ToListAsync(ct));
         _db.UserPreferences.RemoveRange(await _db.UserPreferences.Where(p => p.UserId == userId).ToListAsync(ct));
+        _db.UserSecretKeys.RemoveRange(await _db.UserSecretKeys.Where(k => k.UserId == userId).ToListAsync(ct));
 
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
         if (user is not null)

@@ -441,6 +441,52 @@ namespace Notes.Infrastructure.Migrations
                     b.ToTable("UserPreferences", (string)null);
                 });
 
+            modelBuilder.Entity("Notes.Domain.Entities.UserSecretKey", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("KdfIterations")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PasswordSalt")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("PasswordWrappedKey")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("RecoverySalt")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("RecoveryWrappedKey")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_UserSecretKeys_UserId");
+
+                    b.ToTable("UserSecretKeys", (string)null);
+                });
+
             modelBuilder.Entity("NoteTags", b =>
                 {
                     b.HasOne("Notes.Domain.Entities.Note", null)
@@ -559,6 +605,15 @@ namespace Notes.Infrastructure.Migrations
                     b.HasOne("Notes.Domain.Entities.User", null)
                         .WithOne()
                         .HasForeignKey("Notes.Domain.Entities.UserPreferences", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Notes.Domain.Entities.UserSecretKey", b =>
+                {
+                    b.HasOne("Notes.Domain.Entities.User", null)
+                        .WithOne()
+                        .HasForeignKey("Notes.Domain.Entities.UserSecretKey", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
