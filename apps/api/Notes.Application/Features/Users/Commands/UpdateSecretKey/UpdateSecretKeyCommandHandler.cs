@@ -23,6 +23,12 @@ public class UpdateSecretKeyCommandHandler : IRequestHandler<UpdateSecretKeyComm
         if (key is null)
             return Result<UpdateSecretKeyResult>.Ok(new(null));
 
+        // The recovery wrap was derived with the stored iteration count; changing it here
+        // would silently break the recovery code.
+        if (request.KdfIterations != key.KdfIterations)
+            return Result<UpdateSecretKeyResult>.Fail(
+                $"kdfIterations must stay {key.KdfIterations} (the recovery code uses it).");
+
         key.Rewrap(request.KdfIterations, request.PasswordSalt, request.PasswordWrappedKey);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 

@@ -86,12 +86,26 @@ public class SecretKeyHandlerTests
         var key = Existing();
 
         var result = await new UpdateSecretKeyCommandHandler(_repo, _uow)
-            .Handle(new UpdateSecretKeyCommand(_userId, 700_000, Value, Value), CancellationToken.None);
+            .Handle(new UpdateSecretKeyCommand(_userId, 600_000, Value, Value), CancellationToken.None);
 
         Assert.Equal(Value, result.Value!.Key!.PasswordWrappedKey);
         Assert.Equal("rw", key.RecoveryWrappedKey);
-        Assert.Equal(700_000, key.KdfIterations);
+        Assert.Equal(600_000, key.KdfIterations);
         await _uow.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Update_DifferentIterations_FailsWithoutSaving()
+    {
+        var key = Existing();
+
+        var result = await new UpdateSecretKeyCommandHandler(_repo, _uow)
+            .Handle(new UpdateSecretKeyCommand(_userId, 700_000, Value, Value), CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("pw", key.PasswordWrappedKey);
+        Assert.Equal(600_000, key.KdfIterations);
+        await _uow.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     public static TheoryData<int, string?, bool> ValidationCases => new()

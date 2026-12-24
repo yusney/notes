@@ -572,7 +572,7 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
 
         var response = await client.PutAsJsonAsync(SecretKeyUrl, new
         {
-            kdfIterations = 700_000,
+            kdfIterations = 600_000,
             passwordSalt = "eA==",
             passwordWrappedKey = "eQ=="
         });
@@ -582,9 +582,28 @@ public class UserControllerTests : IClassFixture<NotesApiFactory>
         body.GetProperty("passwordWrappedKey").GetString().Should().Be("eQ==");
         body.GetProperty("recoveryWrappedKey").GetString().Should().Be("cnc=");
         var stored = await StoredSecretKeyAsync(client);
-        stored!.KdfIterations.Should().Be(700_000);
+        stored!.KdfIterations.Should().Be(600_000);
         stored.PasswordSalt.Should().Be("eA==");
         stored.RecoverySalt.Should().Be("cnM=");
+    }
+
+    [Fact]
+    public async Task UpdateSecretKey_DifferentIterations_Returns400_WithoutChanges()
+    {
+        var client = await AuthenticatedClientAsync();
+        await client.PostAsJsonAsync(SecretKeyUrl, NewSecretKey());
+
+        var response = await client.PutAsJsonAsync(SecretKeyUrl, new
+        {
+            kdfIterations = 700_000,
+            passwordSalt = "eA==",
+            passwordWrappedKey = "eQ=="
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var stored = await StoredSecretKeyAsync(client);
+        stored!.KdfIterations.Should().Be(600_000);
+        stored.PasswordWrappedKey.Should().Be("cHc=");
     }
 
     [Fact]
