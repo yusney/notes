@@ -124,9 +124,21 @@ public class UserController : ControllerBase
         var userId = GetUserId();
         if (userId == Guid.Empty) return Unauthorized();
 
-        var result = await _mediator.Send(
-            new CreateSecretKeyCommand(userId, request.KdfIterations, request.PasswordSalt,
-                request.PasswordWrappedKey, request.RecoverySalt, request.RecoveryWrappedKey), ct);
+        Notes.Application.Common.Models.Result<CreateSecretKeyResult> result;
+        try
+        {
+            result = await _mediator.Send(
+                new CreateSecretKeyCommand(userId, request.KdfIterations, request.PasswordSalt,
+                    request.PasswordWrappedKey, request.RecoverySalt, request.RecoveryWrappedKey), ct);
+        }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            // Two devices set up at the same moment: the unique index kept the first key.
+            var existing = await _mediator.Send(new GetUserSecretKeyQuery(userId), ct);
+            if (existing.IsSuccess && existing.Value is not null)
+                return Conflict(new { errors = new[] { "A secret key is already set up." } });
+            throw;
+        }
 
         if (!result.IsSuccess)
             return BadRequest(new { errors = result.Errors });
