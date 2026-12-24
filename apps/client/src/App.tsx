@@ -9,6 +9,8 @@ import { RouteErrorBoundary } from "./components/router/RouteErrorBoundary";
 import { useTheme } from "./hooks/useTheme";
 import { CloseDialog } from "./components/CloseDialog";
 import { UpdateBanner } from "./components/UpdateBanner";
+// Loaded eagerly so its sign-out listener clears a cached secret key even if no note was opened.
+import "./stores/useSecretKeyStore";
 
 // REQ-PERF-02 — every page is loaded via React.lazy() so its module +
 // heavy deps (TipTap on editor routes, etc.) land in a separate chunk
