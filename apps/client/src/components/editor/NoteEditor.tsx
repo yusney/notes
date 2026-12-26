@@ -291,6 +291,11 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
       handlePaste(view, event) {
         const text = event.clipboardData?.getData("text/plain");
         if (!text) return false;
+        // A secret block has no plain text: re-parsing the text would drop it.
+        // Let ProseMirror paste the HTML slice so the ciphertext survives.
+        if (event.clipboardData?.getData("text/html")?.includes("data-secret-block")) {
+          return false;
+        }
         // Always parse paste content as markdown, even when the clipboard carries HTML.
         // We extract the plain text and feed it through tiptap-markdown's parser directly.
         event.preventDefault();
