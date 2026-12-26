@@ -27,6 +27,7 @@ afterEach(() => {
   editors.splice(0).forEach((e) => e.destroy());
   useSecretKeyStore.getState().reset();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe.each([
@@ -36,6 +37,19 @@ describe.each([
   it("keeps only the ciphertext and loads back unchanged, even as the first block", () => {
     const stored = '<div class="secret-block" data-secret-block="v1:aXY=:Y3Q="></div><p>after</p>';
     expect(create(extensions, stored).getHTML()).toBe(stored);
+  });
+});
+
+describe("pasting a copied secret block", () => {
+  it("keeps the block and its ciphertext", () => {
+    // jsdom has no ClipboardEvent; pasteHTML only needs one to exist.
+    vi.stubGlobal("ClipboardEvent", class extends Event {
+      clipboardData = null;
+    });
+    const editor = create(editorExtensions, "<p>x</p>");
+    editor.commands.setTextSelection(2);
+    editor.view.pasteHTML('<p>before</p><div data-secret-block="v1:aXY=:Y3Q="></div><p>after</p>');
+    expect(editor.getHTML()).toContain('<div class="secret-block" data-secret-block="v1:aXY=:Y3Q="></div>');
   });
 });
 

@@ -507,6 +507,48 @@ describe("NoteEditor", () => {
       expect(extensions.length).toBeGreaterThanOrEqual(7);
     });
 
+    it("leaves a paste that carries a secret block to ProseMirror", () => {
+      render(<NoteEditor note={mockNote} onSave={vi.fn()} />);
+      const handlePaste = vi.mocked(useEditor).mock.calls[0]?.[0]?.editorProps?.handlePaste;
+      const preventDefault = vi.fn();
+      const clipboard: Record<string, string> = {
+        "text/plain": "before\n\nafter",
+        "text/html": '<p>before</p><div data-secret-block="v1:aXY=:Y3Q="></div><p>after</p>',
+      };
+      const event = {
+        preventDefault,
+        clipboardData: { getData: (type: string) => clipboard[type] ?? "" },
+      } as unknown as ClipboardEvent;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const handled = handlePaste?.({} as any, event, {} as any);
+      expect(handled).toBe(false);
+      expect(preventDefault).not.toHaveBeenCalled();
+    });
+
+    it("still parses an ordinary paste as markdown", () => {
+      render(<NoteEditor note={mockNote} onSave={vi.fn()} />);
+      const handlePaste = vi.mocked(useEditor).mock.calls[0]?.[0]?.editorProps?.handlePaste;
+      const preventDefault = vi.fn();
+      const insertText = vi.fn(() => "tr");
+      const dispatch = vi.fn();
+      const view = {
+        dispatch,
+        state: { tr: { insertText }, selection: { from: 1, to: 1 } },
+      };
+      const clipboard: Record<string, string> = {
+        "text/plain": "# Title",
+        "text/html": "<h1>Title</h1>",
+      };
+      const event = {
+        preventDefault,
+        clipboardData: { getData: (type: string) => clipboard[type] ?? "" },
+      } as unknown as ClipboardEvent;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const handled = handlePaste?.(view as any, event, {} as any);
+      expect(handled).toBe(true);
+      expect(preventDefault).toHaveBeenCalled();
+    });
+
     it("turns on the webview spell checker", () => {
       render(<NoteEditor note={mockNote} onSave={vi.fn()} />);
       const callArgs = vi.mocked(useEditor).mock.calls[0]?.[0];
