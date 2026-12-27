@@ -1,5 +1,6 @@
 /* eslint-disable react-doctor/prefer-tag-over-role -- div[role=status] is correct ARIA live region; no native HTML equivalent */
 import { insertSecretBlock } from "./secretBlock";
+import { settledSecretHtml } from "./secretBlockFlush";
 import { NoteConflictBanner } from "./NoteConflictBanner";
 import { useEffect, useReducer, useRef } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
@@ -366,9 +367,17 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
     };
   }, [editor]);
 
-  /** Always read from the live editor when available — avoids stale React state on fast saves. */
-  function getCurrentContent() {
-    return editor ? editor.getHTML() : editorContent;
+  /**
+   * Read from the live editor when available (avoids stale React state on fast saves), after
+   * any secret block still being encrypted is in the HTML.
+   */
+  async function getSettledContent() {
+    if (!editor) return editorContent;
+    try {
+      return await settledSecretHtml(editor);
+    } catch {
+      return editorContent;
+    }
   }
 
   async function handleAutoSave(value: string) {
@@ -376,7 +385,7 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
     const sep = "||TITLE||";
     const idx = value.indexOf(sep);
     const autoTitle = idx !== -1 ? value.substring(0, idx) : title;
-    const autoContent = getCurrentContent();
+    const autoContent = await getSettledContent();
     // Don't auto-save the editor's initial empty state. The editor
     // initialises with `<p></p>` for an empty note, which differs
     // from the store's `note.content` (which is `""` from the
@@ -391,7 +400,7 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
     setTagNames(names);
 
     if (isSavingManually.current) return;
-    void onSave({ title, content: getCurrentContent(), tagNames: names });
+    void getSettledContent().then((content) => onSave({ title, content, tagNames: names }));
   }
 
   // Combine title, content and tags for debounce tracking.
@@ -473,7 +482,7 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
   async function handleResolveConflict(keep: "mine" | "theirs") {
     // Hand the latest edit to the store first (it is recorded, not saved,
     // while the conflict is open) so the version kept or copied is current.
-    await onSave({ title, content: getCurrentContent(), tagNames }).catch(() => undefined);
+    await onSave({ title, content: await getSettledContent(), tagNames }).catch(() => undefined);
     const kept = await onResolveConflict?.(keep);
     if (keep === "theirs" && kept) {
       // Load the other version explicitly: the content-based resync below
@@ -487,7 +496,7 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
   async function handleManualSave() {
     isSavingManually.current = true;
     try {
-      const data = { title, content: getCurrentContent(), tagNames };
+      const data = { title, content: await getSettledContent(), tagNames };
       if (onSaveAndExit) {
         await onSaveAndExit(data);
       } else {

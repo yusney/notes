@@ -1,4 +1,4 @@
-import { Editor } from "@tiptap/react";
+import { Editor, EditorContent } from "@tiptap/react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +13,7 @@ import { useSecretKeyStore } from "../../stores/useSecretKeyStore";
 import { editorExtensions, viewerExtensions } from "./extensions";
 import { SECRET_BLOCK_ENCRYPT_DELAY_MS, SecretBlockView } from "./SecretBlockView";
 import { insertSecretBlock } from "./secretBlock";
+import { settledSecretHtml, settleSecretBlocks } from "./secretBlockFlush";
 
 const PASSWORD = "correct horse";
 
@@ -73,14 +74,18 @@ describe("SecretBlockView", () => {
   function renderView(ciphertext: string | null, isEditable: boolean) {
     const updateAttributes = vi.fn();
     const editor = { isEditable } as never;
+    renderView.editor = editor;
     const view = (value: string | null) => (
       <SecretBlockView node={{ attrs: { ciphertext: value } } as never} editor={editor} updateAttributes={updateAttributes} />
     );
-    const { rerender } = render(view(ciphertext));
+    const { rerender, unmount } = render(view(ciphertext));
     renderView.rerender = (value: string | null) => rerender(view(value));
+    renderView.unmount = unmount;
     return updateAttributes;
   }
   renderView.rerender = (_value: string | null) => {};
+  renderView.unmount = () => {};
+  renderView.editor = {} as never;
 
   it("asks for the password when locked, then shows the decrypted text", async () => {
     useSecretKeyStore.setState({ status: "locked", payload });
@@ -121,6 +126,32 @@ describe("SecretBlockView", () => {
     expect(ciphertext).toMatch(/^v1:/);
     expect(ciphertext).not.toContain("my secret");
     expect(await decryptSecret(masterKey, ciphertext)).toBe("my secret");
+  });
+
+  it("writes a pending edit before a save goes ahead", async () => {
+    useSecretKeyStore.setState({ status: "unlocked", payload, masterKey });
+    const updateAttributes = renderView(null, true);
+
+    fireEvent.change(await screen.findByLabelText("Contenido secreto"), { target: { value: "typed" } });
+    await act(() => settleSecretBlocks(renderView.editor));
+
+    expect(updateAttributes).toHaveBeenCalledTimes(1);
+    expect(await decryptSecret(masterKey, updateAttributes.mock.calls[0][0].ciphertext)).toBe("typed");
+  });
+
+  it("writes a pending edit when the block goes away", async () => {
+    useSecretKeyStore.setState({ status: "unlocked", payload, masterKey });
+    const updateAttributes = renderView(null, true);
+
+    fireEvent.change(await screen.findByLabelText("Contenido secreto"), { target: { value: "typed" } });
+    renderView.unmount();
+
+    await waitFor(() => expect(updateAttributes).toHaveBeenCalledTimes(1));
+    expect(await decryptSecret(masterKey, updateAttributes.mock.calls[0][0].ciphertext)).toBe("typed");
+  });
+
+  it("settles at once when nothing is pending", async () => {
+    await expect(settleSecretBlocks({} as never)).resolves.toEqual([]);
   });
 
   it("hides the text again when the key locks", async () => {
@@ -176,5 +207,41 @@ describe("SecretBlockView", () => {
     renderView(null, true);
     expect(screen.getByText(/Configurá tu contraseña de bloques secretos en Perfil/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Mostrar" })).toBeNull();
+  });
+});
+
+describe("settledSecretHtml", () => {
+  it("keeps the last edit when the editor is destroyed while it is encrypted", async () => {
+    const { masterKey, payload } = await createSecretKeyMaterial(PASSWORD, { iterations: 1000 });
+    const realEncrypt = useSecretKeyStore.getState().encrypt;
+    useSecretKeyStore.setState({
+      status: "unlocked",
+      payload,
+      masterKey,
+      // Slower than the editor's teardown, like WebCrypto on a phone.
+      encrypt: async (text: string) => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return encryptSecret(masterKey, text);
+      },
+    });
+    try {
+      const editor = new Editor({ extensions: editorExtensions, content: "<p>title</p>" });
+      const { unmount } = render(<EditorContent editor={editor} />);
+      act(() => {
+        insertSecretBlock(editor);
+      });
+      fireEvent.change(await screen.findByLabelText("Contenido secreto"), { target: { value: "typed" } });
+
+      // Leaving a note tears the block views down before the save on unmount runs.
+      unmount();
+      const html = settledSecretHtml(editor);
+      editor.destroy();
+
+      const ciphertext = /data-secret-block="([^"]+)"/.exec(await html)?.[1] ?? "";
+      expect(await decryptSecret(masterKey, ciphertext)).toBe("typed");
+      expect(await html).toContain("<p>title</p>");
+    } finally {
+      useSecretKeyStore.setState({ encrypt: realEncrypt });
+    }
   });
 });

@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { useSecretKeyStore } from "../../stores/useSecretKeyStore";
 import { MalformedSecretError, WrongSecretError } from "../../lib/secretCrypto";
+import { registerSecretFlush, type SecretWrite } from "./secretBlockFlush";
 
 /** Delay before an edit is re-encrypted into the node. */
 export const SECRET_BLOCK_ENCRYPT_DELAY_MS = 250;
@@ -41,6 +42,10 @@ export function SecretBlockView({
   const [copied, setCopied] = useState(false);
 
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The text waiting for `pending`, so a flush can write it without waiting for a render. */
+  const pendingText = useRef("");
+  /** The encryption in progress, so a save can wait for it. */
+  const inflight = useRef<Promise<string | null> | null>(null);
   /** Bumped whenever revealed text becomes stale; async work started before a bump is dropped. */
   const editSeq = useRef(0);
   /** The last ciphertext this view wrote itself, so its own update is not mistaken for a replacement. */
@@ -75,12 +80,20 @@ export function SecretBlockView({
     forget();
   }, [ciphertext]);
 
-  useEffect(
-    () => () => {
-      if (pending.current) clearTimeout(pending.current);
-    },
-    [],
-  );
+  // Saves wait for pending edits (see secretBlockFlush.ts); a block that goes away with an edit
+  // still pending writes it rather than dropping it.
+  const flushRef = useRef<() => Promise<SecretWrite | null>>(() => Promise.resolve(null));
+  useEffect(() => {
+    flushRef.current = flush;
+  });
+  useEffect(() => {
+    const unregister = registerSecretFlush(editor, () => flushRef.current());
+    return () => {
+      // Stay registered until the last edit is encrypted: the save made when a note is left
+      // runs after its block views are torn down.
+      void flushRef.current().finally(unregister);
+    };
+  }, [editor]);
 
   async function reveal() {
     setError(null);
@@ -120,19 +133,34 @@ export function SecretBlockView({
     }
   }
 
-  function persist(text: string) {
+  /** Encrypt `text` into the node; resolves with the ciphertext, or null if it was dropped. */
+  function persist(text: string): Promise<string | null> {
     const seq = ++editSeq.current;
-    void encrypt(text)
+    const run = encrypt(text)
       .then((blob) => {
-        if (seq !== editSeq.current) return;
+        if (seq !== editSeq.current) return null;
         written.current = blob;
-        updateAttributes({ ciphertext: blob });
+        try {
+          updateAttributes({ ciphertext: blob });
+        } catch {
+          // The view is being torn down; a save in progress applies the blob itself.
+        }
+        return blob;
       })
-      .catch(() => setError("No se pudo guardar el bloque: desbloquealo de nuevo."));
+      .catch(() => {
+        setError("No se pudo guardar el bloque: desbloquealo de nuevo.");
+        return null;
+      })
+      .finally(() => {
+        if (inflight.current === run) inflight.current = null;
+      });
+    inflight.current = run;
+    return run;
   }
 
   function handleChange(text: string) {
     setPlaintext(text);
+    pendingText.current = text;
     if (pending.current) clearTimeout(pending.current);
     pending.current = setTimeout(() => {
       pending.current = null;
@@ -140,15 +168,23 @@ export function SecretBlockView({
     }, SECRET_BLOCK_ENCRYPT_DELAY_MS);
   }
 
-  function flush() {
-    if (!pending.current || plaintext === null) return;
-    clearTimeout(pending.current);
-    pending.current = null;
-    persist(plaintext);
+  /** Encrypt a pending edit now; resolves with the block's new ciphertext, if any. */
+  function flush(): Promise<SecretWrite | null> {
+    const current = node;
+    let run: Promise<string | null> | null = inflight.current;
+    if (pending.current) {
+      clearTimeout(pending.current);
+      pending.current = null;
+      run = persist(pendingText.current);
+    }
+    if (!run) return Promise.resolve(null);
+    return run.then((ciphertext) =>
+      ciphertext !== null ? { node: current, ciphertext } : null,
+    );
   }
 
   function handleHide() {
-    flush();
+    void flush();
     setPlaintext(null);
   }
 
@@ -232,7 +268,7 @@ export function SecretBlockView({
             autoComplete="off"
             value={plaintext}
             onChange={(e) => handleChange(e.target.value)}
-            onBlur={flush}
+            onBlur={() => void flush()}
             rows={Math.max(2, plaintext.split("\n").length)}
             className="mt-2 w-full resize-y rounded border border-border bg-surface px-2 py-1 font-mono text-sm text-text-primary"
           />

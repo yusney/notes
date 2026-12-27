@@ -3,6 +3,7 @@ import { render, screen, act, fireEvent } from "@testing-library/react";
 import { NoteEditor } from "./NoteEditor";
 import type { Note, Tag } from "../../types";
 import { useEditor } from "@tiptap/react";
+import { registerSecretFlush } from "./secretBlockFlush";
 
 // Mock CodeFormatter so we can control its behavior in tests
 vi.mock("./CodeFormatter", () => ({
@@ -197,6 +198,29 @@ describe("NoteEditor", () => {
     expect(onSave).toHaveBeenCalledWith(
       expect.objectContaining({ content: "<p>fresh from editor</p>" })
     );
+  });
+
+  it("manual save waits for a secret block still being encrypted", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    mockGetHTML.mockReturnValue("<p>before</p>");
+    const unregister = registerSecretFlush(mockEditorInstance, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      mockGetHTML.mockReturnValue("<p>with the new ciphertext</p>");
+      return null;
+    });
+
+    try {
+      render(<NoteEditor note={mockNote} onSave={onSave} />);
+      act(() => { screen.getByRole("button", { name: /guardar nota/i }).click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ content: "<p>with the new ciphertext</p>" })
+      );
+    } finally {
+      unregister();
+    }
   });
 
   it("renders the formatting toolbar", () => {
