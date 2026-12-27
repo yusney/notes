@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { useSecretKeyStore } from "../../stores/useSecretKeyStore";
 import { MalformedSecretError, WrongSecretError } from "../../lib/secretCrypto";
-import { registerSecretFlush } from "./secretBlockFlush";
+import { registerSecretFlush, type SecretWrite } from "./secretBlockFlush";
 
 /** Delay before an edit is re-encrypted into the node. */
 export const SECRET_BLOCK_ENCRYPT_DELAY_MS = 250;
@@ -21,7 +21,8 @@ export function SecretBlockView({
   node,
   editor,
   updateAttributes,
-}: Pick<NodeViewProps, "node" | "editor" | "updateAttributes">) {
+  getPos,
+}: Pick<NodeViewProps, "node" | "editor" | "updateAttributes"> & Partial<Pick<NodeViewProps, "getPos">>) {
   const status = useSecretKeyStore((s) => s.status);
   const load = useSecretKeyStore((s) => s.load);
   const unlock = useSecretKeyStore((s) => s.unlock);
@@ -45,7 +46,7 @@ export function SecretBlockView({
   /** The text waiting for `pending`, so a flush can write it without waiting for a render. */
   const pendingText = useRef("");
   /** The encryption in progress, so a save can wait for it. */
-  const inflight = useRef<Promise<void> | null>(null);
+  const inflight = useRef<Promise<string | null> | null>(null);
   /** Bumped whenever revealed text becomes stale; async work started before a bump is dropped. */
   const editSeq = useRef(0);
   /** The last ciphertext this view wrote itself, so its own update is not mistaken for a replacement. */
@@ -82,7 +83,7 @@ export function SecretBlockView({
 
   // Saves wait for pending edits (see secretBlockFlush.ts); a block that goes away with an edit
   // still pending writes it rather than dropping it.
-  const flushRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const flushRef = useRef<() => Promise<SecretWrite | null>>(() => Promise.resolve(null));
   useEffect(() => {
     flushRef.current = flush;
   });
@@ -132,15 +133,24 @@ export function SecretBlockView({
     }
   }
 
-  function persist(text: string): Promise<void> {
+  /** Encrypt `text` into the node; resolves with the ciphertext, or null if it was dropped. */
+  function persist(text: string): Promise<string | null> {
     const seq = ++editSeq.current;
     const run = encrypt(text)
       .then((blob) => {
-        if (seq !== editSeq.current) return;
+        if (seq !== editSeq.current) return null;
         written.current = blob;
-        updateAttributes({ ciphertext: blob });
+        try {
+          updateAttributes({ ciphertext: blob });
+        } catch {
+          // The view is being torn down; a save in progress applies the blob itself.
+        }
+        return blob;
       })
-      .catch(() => setError("No se pudo guardar el bloque: desbloquealo de nuevo."))
+      .catch(() => {
+        setError("No se pudo guardar el bloque: desbloquealo de nuevo.");
+        return null;
+      })
       .finally(() => {
         if (inflight.current === run) inflight.current = null;
       });
@@ -158,14 +168,20 @@ export function SecretBlockView({
     }, SECRET_BLOCK_ENCRYPT_DELAY_MS);
   }
 
-  /** Encrypt a pending edit now; resolves once every edit so far is in the node. */
-  function flush(): Promise<void> {
+  /** Encrypt a pending edit now; resolves with the block's new ciphertext, if any. */
+  function flush(): Promise<SecretWrite | null> {
+    // Read the position now: by the time the encryption ends the view may be gone.
+    const pos = getPos?.();
+    let run: Promise<string | null> | null = inflight.current;
     if (pending.current) {
       clearTimeout(pending.current);
       pending.current = null;
-      return persist(pendingText.current);
+      run = persist(pendingText.current);
     }
-    return inflight.current ?? Promise.resolve();
+    if (!run) return Promise.resolve(null);
+    return run.then((ciphertext) =>
+      ciphertext !== null && typeof pos === "number" ? { pos, ciphertext } : null,
+    );
   }
 
   function handleHide() {

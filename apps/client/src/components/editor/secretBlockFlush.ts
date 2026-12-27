@@ -2,10 +2,19 @@
  * Lets a save wait for secret blocks still being encrypted.
  *
  * Each revealed secret block registers a flush that encrypts its pending edit at once and
- * resolves when the ciphertext is in the document. Saves call `settleSecretBlocks` before
- * reading the editor's HTML, so the last edit is never lost to the encryption delay.
+ * resolves with the block's position and new ciphertext. Saves read the note through
+ * `settledSecretHtml`, so the last edit is never lost to the encryption delay, even when the
+ * editor is torn down while the encryption runs (leaving a note on mobile saves on unmount).
  */
-type Flush = () => Promise<void>;
+import { getHTMLFromFragment, type Editor } from "@tiptap/react";
+
+/** A block's new ciphertext and where the block was when the flush started. */
+export interface SecretWrite {
+  pos: number;
+  ciphertext: string;
+}
+
+type Flush = () => Promise<SecretWrite | null>;
 
 const flushes = new WeakMap<object, Set<Flush>>();
 
@@ -22,9 +31,40 @@ export function registerSecretFlush(editor: object, flush: Flush): () => void {
   };
 }
 
-/** Write every pending secret-block edit of `editor` into the document. */
-export async function settleSecretBlocks(editor: object | null | undefined): Promise<void> {
+/** Start every pending secret-block write of `editor` now; resolves with what was written. */
+export async function settleSecretBlocks(editor: object | null | undefined): Promise<SecretWrite[]> {
   const set = editor ? flushes.get(editor) : undefined;
-  if (!set) return;
-  await Promise.all([...set].map((flush) => flush()));
+  if (!set) return [];
+  const writes = await Promise.all([...set].map((flush) => flush()));
+  return writes.filter((write): write is SecretWrite => write !== null);
+}
+
+/**
+ * The editor's HTML once pending secret-block edits are encrypted. The document is captured
+ * before waiting: if the editor is destroyed meanwhile, or a block's view was torn down and
+ * could not write, the new ciphertext is applied to that capture instead of being lost.
+ */
+export async function settledSecretHtml(editor: Editor): Promise<string> {
+  const snapshot = editor.state;
+  const schema = editor.schema;
+  const writes = await settleSecretBlocks(editor);
+  if (writes.length === 0 && !editor.isDestroyed) return editor.getHTML();
+
+  const base = editor.isDestroyed ? snapshot : editor.state;
+  const tr = base.tr;
+  for (const { pos, ciphertext } of writes) {
+    const node = tr.doc.nodeAt(pos);
+    const before = snapshot.doc.nodeAt(pos);
+    // Only fill in a block that still holds the ciphertext it had when the save started:
+    // anything else was already written, or the document moved and `pos` is someone else's.
+    if (
+      node?.type.name === "secretBlock" &&
+      before?.type.name === "secretBlock" &&
+      node.attrs.ciphertext === before.attrs.ciphertext &&
+      node.attrs.ciphertext !== ciphertext
+    ) {
+      tr.setNodeMarkup(pos, undefined, { ...node.attrs, ciphertext });
+    }
+  }
+  return getHTMLFromFragment(tr.doc.content, schema);
 }

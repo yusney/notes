@@ -1,6 +1,6 @@
 /* eslint-disable react-doctor/prefer-tag-over-role -- div[role=status] is correct ARIA live region; no native HTML equivalent */
 import { insertSecretBlock } from "./secretBlock";
-import { settleSecretBlocks } from "./secretBlockFlush";
+import { settledSecretHtml } from "./secretBlockFlush";
 import { NoteConflictBanner } from "./NoteConflictBanner";
 import { useEffect, useReducer, useRef } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
@@ -367,15 +367,17 @@ export function NoteEditor({ note, availableTags = EMPTY_TAGS, onSave, onSaveAnd
     };
   }, [editor]);
 
-  /** Always read from the live editor when available — avoids stale React state on fast saves. */
-  function getCurrentContent() {
-    return editor ? editor.getHTML() : editorContent;
-  }
-
-  /** Like getCurrentContent, after any secret block still being encrypted lands in the editor. */
+  /**
+   * Read from the live editor when available (avoids stale React state on fast saves), after
+   * any secret block still being encrypted is in the HTML.
+   */
   async function getSettledContent() {
-    await settleSecretBlocks(editor);
-    return getCurrentContent();
+    if (!editor) return editorContent;
+    try {
+      return await settledSecretHtml(editor);
+    } catch {
+      return editorContent;
+    }
   }
 
   async function handleAutoSave(value: string) {

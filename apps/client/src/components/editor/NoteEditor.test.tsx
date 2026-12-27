@@ -206,6 +206,7 @@ describe("NoteEditor", () => {
     const unregister = registerSecretFlush(mockEditorInstance, async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       mockGetHTML.mockReturnValue("<p>with the new ciphertext</p>");
+      return null;
     });
 
     try {
