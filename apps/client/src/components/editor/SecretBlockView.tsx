@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { useSecretKeyStore } from "../../stores/useSecretKeyStore";
 import { MalformedSecretError, WrongSecretError } from "../../lib/secretCrypto";
+import { registerSecretFlush } from "./secretBlockFlush";
 
 /** Delay before an edit is re-encrypted into the node. */
 export const SECRET_BLOCK_ENCRYPT_DELAY_MS = 250;
@@ -41,6 +42,10 @@ export function SecretBlockView({
   const [copied, setCopied] = useState(false);
 
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The text waiting for `pending`, so a flush can write it without waiting for a render. */
+  const pendingText = useRef("");
+  /** The encryption in progress, so a save can wait for it. */
+  const inflight = useRef<Promise<void> | null>(null);
   /** Bumped whenever revealed text becomes stale; async work started before a bump is dropped. */
   const editSeq = useRef(0);
   /** The last ciphertext this view wrote itself, so its own update is not mistaken for a replacement. */
@@ -75,12 +80,19 @@ export function SecretBlockView({
     forget();
   }, [ciphertext]);
 
-  useEffect(
-    () => () => {
-      if (pending.current) clearTimeout(pending.current);
-    },
-    [],
-  );
+  // Saves wait for pending edits (see secretBlockFlush.ts); a block that goes away with an edit
+  // still pending writes it rather than dropping it.
+  const flushRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  useEffect(() => {
+    flushRef.current = flush;
+  });
+  useEffect(() => {
+    const unregister = registerSecretFlush(editor, () => flushRef.current());
+    return () => {
+      unregister();
+      void flushRef.current();
+    };
+  }, [editor]);
 
   async function reveal() {
     setError(null);
@@ -120,19 +132,25 @@ export function SecretBlockView({
     }
   }
 
-  function persist(text: string) {
+  function persist(text: string): Promise<void> {
     const seq = ++editSeq.current;
-    void encrypt(text)
+    const run = encrypt(text)
       .then((blob) => {
         if (seq !== editSeq.current) return;
         written.current = blob;
         updateAttributes({ ciphertext: blob });
       })
-      .catch(() => setError("No se pudo guardar el bloque: desbloquealo de nuevo."));
+      .catch(() => setError("No se pudo guardar el bloque: desbloquealo de nuevo."))
+      .finally(() => {
+        if (inflight.current === run) inflight.current = null;
+      });
+    inflight.current = run;
+    return run;
   }
 
   function handleChange(text: string) {
     setPlaintext(text);
+    pendingText.current = text;
     if (pending.current) clearTimeout(pending.current);
     pending.current = setTimeout(() => {
       pending.current = null;
@@ -140,15 +158,18 @@ export function SecretBlockView({
     }, SECRET_BLOCK_ENCRYPT_DELAY_MS);
   }
 
-  function flush() {
-    if (!pending.current || plaintext === null) return;
-    clearTimeout(pending.current);
-    pending.current = null;
-    persist(plaintext);
+  /** Encrypt a pending edit now; resolves once every edit so far is in the node. */
+  function flush(): Promise<void> {
+    if (pending.current) {
+      clearTimeout(pending.current);
+      pending.current = null;
+      return persist(pendingText.current);
+    }
+    return inflight.current ?? Promise.resolve();
   }
 
   function handleHide() {
-    flush();
+    void flush();
     setPlaintext(null);
   }
 
@@ -232,7 +253,7 @@ export function SecretBlockView({
             autoComplete="off"
             value={plaintext}
             onChange={(e) => handleChange(e.target.value)}
-            onBlur={flush}
+            onBlur={() => void flush()}
             rows={Math.max(2, plaintext.split("\n").length)}
             className="mt-2 w-full resize-y rounded border border-border bg-surface px-2 py-1 font-mono text-sm text-text-primary"
           />
