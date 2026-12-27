@@ -8,9 +8,12 @@
  */
 import { getHTMLFromFragment, type Editor } from "@tiptap/react";
 
-/** A block's new ciphertext and where the block was when the flush started. */
+/**
+ * A block's new ciphertext. `node` is the block's node when the flush started; it locates the
+ * block in the captured document even after its view was torn down (when `getPos` is gone).
+ */
 export interface SecretWrite {
-  pos: number;
+  node: object;
   ciphertext: string;
 }
 
@@ -52,7 +55,13 @@ export async function settledSecretHtml(editor: Editor): Promise<string> {
 
   const base = editor.isDestroyed ? snapshot : editor.state;
   const tr = base.tr;
-  for (const { pos, ciphertext } of writes) {
+  for (const { node: written, ciphertext } of writes) {
+    let pos = -1;
+    snapshot.doc.descendants((candidate, at) => {
+      if (candidate === written) pos = at;
+      return pos === -1;
+    });
+    if (pos === -1) continue;
     const node = tr.doc.nodeAt(pos);
     const before = snapshot.doc.nodeAt(pos);
     // Only fill in a block that still holds the ciphertext it had when the save started:

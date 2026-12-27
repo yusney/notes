@@ -232,8 +232,9 @@ describe("settledSecretHtml", () => {
       });
       fireEvent.change(await screen.findByLabelText("Contenido secreto"), { target: { value: "typed" } });
 
-      const html = settledSecretHtml(editor);
+      // Leaving a note tears the block views down before the save on unmount runs.
       unmount();
+      const html = settledSecretHtml(editor);
       editor.destroy();
 
       const ciphertext = /data-secret-block="([^"]+)"/.exec(await html)?.[1] ?? "";

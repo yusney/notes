@@ -21,8 +21,7 @@ export function SecretBlockView({
   node,
   editor,
   updateAttributes,
-  getPos,
-}: Pick<NodeViewProps, "node" | "editor" | "updateAttributes"> & Partial<Pick<NodeViewProps, "getPos">>) {
+}: Pick<NodeViewProps, "node" | "editor" | "updateAttributes">) {
   const status = useSecretKeyStore((s) => s.status);
   const load = useSecretKeyStore((s) => s.load);
   const unlock = useSecretKeyStore((s) => s.unlock);
@@ -90,8 +89,9 @@ export function SecretBlockView({
   useEffect(() => {
     const unregister = registerSecretFlush(editor, () => flushRef.current());
     return () => {
-      unregister();
-      void flushRef.current();
+      // Stay registered until the last edit is encrypted: the save made when a note is left
+      // runs after its block views are torn down.
+      void flushRef.current().finally(unregister);
     };
   }, [editor]);
 
@@ -170,8 +170,7 @@ export function SecretBlockView({
 
   /** Encrypt a pending edit now; resolves with the block's new ciphertext, if any. */
   function flush(): Promise<SecretWrite | null> {
-    // Read the position now: by the time the encryption ends the view may be gone.
-    const pos = getPos?.();
+    const current = node;
     let run: Promise<string | null> | null = inflight.current;
     if (pending.current) {
       clearTimeout(pending.current);
@@ -180,7 +179,7 @@ export function SecretBlockView({
     }
     if (!run) return Promise.resolve(null);
     return run.then((ciphertext) =>
-      ciphertext !== null && typeof pos === "number" ? { pos, ciphertext } : null,
+      ciphertext !== null ? { node: current, ciphertext } : null,
     );
   }
 
